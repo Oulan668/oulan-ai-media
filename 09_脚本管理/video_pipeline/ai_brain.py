@@ -134,8 +134,14 @@ def parse_and_validate(raw_json):
     return data
 
 
-def generate_editing_plan(user_input, config_path=None):
-    """主入口：用户需求 → 调用 Claude → 返回剪辑方案 JSON"""
+def generate_editing_plan(user_input, config_path=None, transcript=None):
+    """主入口：用户需求 → 调用 Claude → 返回剪辑方案 JSON
+
+    参数:
+        user_input: 用户需求文字
+        config_path: 配置文件路径
+        transcript: 可选，转录结果 TranscriptResult
+    """
     import anthropic
 
     if config_path is None:
@@ -162,7 +168,22 @@ def generate_editing_plan(user_input, config_path=None):
 
     user_message = f"""## 用户需求
 
-{user_input}
+{user_input}"""
+
+    if transcript:
+        user_message += f"""
+
+## 视频转录（已自动识别）
+
+语言: {transcript.language}
+总时长: {transcript.duration}秒
+
+时间轴台词：
+"""
+        for seg in transcript.segments:
+            user_message += f"  [{seg.start:.1f}s-{seg.end:.1f}s] {seg.text}\n"
+
+    user_message += f"""
 
 ## 当前素材库
 

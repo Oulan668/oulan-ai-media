@@ -355,6 +355,8 @@ def main():
                              help="从 JSON 文件读取 editing_plan")
     mode_group.add_argument("--project", type=str, metavar="项目目录",
                              help="旧版项目目录，通过 script_parser 解析")
+    mode_group.add_argument("--transcribe-only", type=str, metavar="视频文件",
+                             help="仅转录视频，输出时间轴文字（不生成草稿）")
 
     parser.add_argument("--platforms", default=None,
                          help="目标平台，逗号分隔（覆盖方案中的平台设置）")
@@ -362,6 +364,10 @@ def main():
                          help="配置文件路径")
     parser.add_argument("--dry-run", action="store_true",
                          help="仅打印方案，不执行生成")
+    parser.add_argument("--video", type=str, metavar="视频文件",
+                         help="口播视频文件路径，配合 --require 使用时自动转录")
+    parser.add_argument("--whisper-model", default="base",
+                         help="Whisper 模型大小 (tiny/base/small/medium/large-v3)")
 
     args = parser.parse_args()
     config_path = args.config or os.path.join(os.path.dirname(__file__), "config.yaml")
@@ -377,9 +383,18 @@ def main():
     if args.require:
         print("[模式] AI Brain — 自然语言需求")
         print(f"[需求] {args.require}")
+
+        transcript = None
+        if args.video:
+            print(f"[转录] 正在转录: {args.video}")
+            from transcribe import transcribe_video
+            transcript = transcribe_video(args.video, model_size=args.whisper_model)
+            print(f"[转录] 完成 — {len(transcript.segments)} 个片段, "
+                  f"语言: {transcript.language}, 时长: {transcript.duration}秒")
+
         print()
         from ai_brain import generate_editing_plan
-        plan = generate_editing_plan(args.require, config_path)
+        plan = generate_editing_plan(args.require, config_path, transcript=transcript)
 
         # 保存方案到文件
         output_dir = os.path.join(os.path.dirname(__file__), "output")
@@ -407,6 +422,34 @@ def main():
         plan = _legacy_to_plan(parsed)
         print("[转换] 项目已转换为 editing_plan 格式")
         print()
+
+    elif args.transcribe_only:
+        print(f"[模式] 仅转录 — {args.transcribe_only}")
+        from transcribe import transcribe_video, transcript_to_timeline
+        result = transcribe_video(args.transcribe_only, model_size=args.whisper_model)
+        print(f"语言: {result.language}, 时长: {result.duration}秒, 共 {len(result.segments)} 个片段")
+        print()
+        for seg in result.segments:
+            print(f"  [{seg.start:6.1f}s - {seg.end:6.1f}s] {seg.text}")
+
+        # 保存转录结果
+        output_dir = os.path.join(os.path.dirname(__file__), "output")
+        os.makedirs(output_dir, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_path = os.path.join(output_dir, f"transcript_{ts}.json")
+        import json
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump({
+                "language": result.language,
+                "duration": result.duration,
+                "segments": [
+                    {"index": s.index, "start": s.start, "end": s.end, "text": s.text}
+                    for s in result.segments
+                ],
+                "full_text": result.full_text,
+            }, f, ensure_ascii=False, indent=2)
+        print(f"\n转录结果已保存: {out_path}")
+        return
 
     # ---- dry-run ----
     if args.dry_run:
