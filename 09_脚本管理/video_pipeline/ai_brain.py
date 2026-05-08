@@ -1,0 +1,167 @@
+"""ai_brain.py — Claude API 决策层
+
+接收用户需求 + 素材库索引，调用 Claude API 输出结构化剪辑方案 JSON。
+"""
+import os
+import json
+import yaml
+
+
+def build_material_index(material_root):
+    """构建素材库索引（目录结构+文件名），作为上下文传给 Claude。"""
+    index = {"oral": [], "broll": {}, "bgm": {}, "sfx": []}
+
+    if not os.path.isdir(material_root):
+        return index
+
+    oral_dir = os.path.join(material_root, "口播")
+    if os.path.isdir(oral_dir):
+        index["oral"] = sorted([
+            f for f in os.listdir(oral_dir)
+            if f.lower().endswith((".mp4", ".mov", ".avi", ".mkv"))
+        ])
+
+    broll_dir = os.path.join(material_root, "broll")
+    if os.path.isdir(broll_dir):
+        for cat in sorted(os.listdir(broll_dir)):
+            cat_path = os.path.join(broll_dir, cat)
+            if os.path.isdir(cat_path):
+                files = sorted([
+                    f for f in os.listdir(cat_path)
+                    if f.lower().endswith((".mp4", ".mov", ".avi", ".mkv"))
+                ])
+                if files:
+                    index["broll"][cat] = files
+
+    bgm_dir = os.path.join(material_root, "bgm")
+    if os.path.isdir(bgm_dir):
+        for style in sorted(os.listdir(bgm_dir)):
+            style_path = os.path.join(bgm_dir, style)
+            if os.path.isdir(style_path):
+                files = sorted([
+                    f for f in os.listdir(style_path)
+                    if f.lower().endswith((".mp3", ".wav", ".aac", ".m4a"))
+                ])
+                if files:
+                    index["bgm"][style] = files
+
+    sfx_dir = os.path.join(material_root, "音效")
+    if os.path.isdir(sfx_dir):
+        index["sfx"] = sorted([
+            f for f in os.listdir(sfx_dir)
+            if f.lower().endswith((".mp3", ".wav", ".aac", ".m4a"))
+        ])
+
+    return index
+
+
+def parse_and_validate(raw_json):
+    """解析 Claude 返回的 JSON，校验结构完整性。"""
+    try:
+        data = json.loads(raw_json)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Claude 返回的不是合法 JSON: {e}")
+
+    required_top = ["meta", "timeline", "audio", "publish"]
+    for field in required_top:
+        if field not in data:
+            raise ValueError(f"缺少必填字段: {field}")
+
+    meta = data["meta"]
+    for field in ["video_type", "theme", "tone", "duration", "platforms"]:
+        if field not in meta:
+            raise ValueError(f"meta 缺少必填字段: {field}")
+
+    timeline = data["timeline"]
+    if not timeline:
+        raise ValueError("timeline 不能为空")
+
+    for i, seg in enumerate(timeline):
+        for field in ["index", "start", "end", "type", "dialogue", "subtitle_style"]:
+            if field not in seg:
+                raise ValueError(f"timeline[{i}] 缺少必填字段: {field}")
+        if seg["type"] not in ("a_roll", "b_roll"):
+            raise ValueError(f"timeline[{i}] type 必须是 a_roll 或 b_roll")
+
+    for i in range(1, len(timeline)):
+        prev_end = timeline[i - 1]["end"]
+        curr_start = timeline[i]["start"]
+        if curr_start > prev_end + 1:
+            raise ValueError(
+                f"时间线不连续: 段落{timeline[i-1]['index']}结束于{prev_end}秒, "
+                f"段落{timeline[i]['index']}开始于{curr_start}秒"
+            )
+
+    if "bgm_style" not in data["audio"]:
+        raise ValueError("audio 缺少 bgm_style")
+
+    if not data["publish"]:
+        raise ValueError("publish 不能为空")
+
+    return data
+
+
+def generate_editing_plan(user_input, config_path=None):
+    """主入口：用户需求 → 调用 Claude → 返回剪辑方案 JSON"""
+    import anthropic
+
+    if config_path is None:
+        config_path = os.path.join(os.path.dirname(__file__), "config.yaml")
+    with open(config_path, "r", encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+
+    ai_config = config.get("ai_brain", {})
+    model = ai_config.get("model", "claude-sonnet-4-6")
+    max_tokens = ai_config.get("max_tokens", 4096)
+    temperature = ai_config.get("temperature", 0.3)
+
+    env_name = ai_config.get("api_key_env", "ANTHROPIC_API_KEY")
+    api_key = os.environ.get(env_name, "")
+    if not api_key:
+        raise OSError(f"未找到 API Key，请设置环境变量 {env_name}")
+
+    material_root = config.get("material_root", "")
+    material_index = build_material_index(material_root)
+
+    prompt_path = os.path.join(os.path.dirname(__file__), "prompts", "brain_system.md")
+    with open(prompt_path, "r", encoding="utf-8") as f:
+        system_prompt = f.read()
+
+    user_message = f"""## 用户需求
+
+{user_input}
+
+## 当前素材库
+
+口播素材：{material_index['oral']}
+B-roll素材：{json.dumps(material_index['broll'], ensure_ascii=False)}
+BGM素材：{json.dumps(material_index['bgm'], ensure_ascii=False)}
+音效素材：{material_index['sfx']}
+
+请根据以上需求和素材库，输出剪辑方案JSON。"""
+
+    client = anthropic.Anthropic(api_key=api_key)
+    response = client.messages.create(
+        model=model,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        system=system_prompt,
+        messages=[{"role": "user", "content": user_message}],
+    )
+
+    raw_text = response.content[0].text.strip()
+
+    # 去掉可能的 markdown 代码块包裹
+    if raw_text.startswith("```"):
+        lines = raw_text.split("\n")
+        json_lines = []
+        in_block = False
+        for line in lines:
+            if line.strip().startswith("```"):
+                in_block = not in_block
+                continue
+            if in_block:
+                json_lines.append(line)
+        raw_text = "\n".join(json_lines)
+
+    return parse_and_validate(raw_text)

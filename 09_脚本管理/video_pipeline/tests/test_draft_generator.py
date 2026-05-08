@@ -68,3 +68,103 @@ def test_generator_default_name():
     assert draft_name is not None
     assert isinstance(draft_name, str)
     assert len(draft_name) > 0
+
+
+# ---- generate_from_plan 测试 ----
+
+VALID_PLAN_FOR_TEST = {
+    "meta": {
+        "theme": "冻干粉成本拆解",
+        "video_type": "oral",
+        "duration_target": 60,
+        "platforms": ["抖音"],
+        "hook_strategy": "价格反差"
+    },
+    "timeline": [
+        {
+            "index": 1,
+            "start": 0,
+            "end": 5,
+            "type": "a_roll",
+            "shot": "中景",
+            "dialogue": "你知道冻干粉报价为什么差一倍吗？",
+            "subtitle_style": "hook",
+            "broll_hint": None
+        },
+        {
+            "index": 2,
+            "start": 5,
+            "end": 30,
+            "type": "a_roll",
+            "shot": "近景",
+            "dialogue": "核心就看三个点：原料、工艺、品控。",
+            "subtitle_style": "body",
+            "broll_hint": "工厂生产线"
+        },
+        {
+            "index": 3,
+            "start": 30,
+            "end": 55,
+            "type": "a_roll",
+            "shot": "近景",
+            "dialogue": "我们8年做了3000个配方。",
+            "subtitle_style": "data",
+            "broll_hint": None
+        },
+        {
+            "index": 4,
+            "start": 55,
+            "end": 60,
+            "type": "a_roll",
+            "shot": "中景",
+            "dialogue": "想了解代工报价的私信我。",
+            "subtitle_style": "cta",
+            "broll_hint": None
+        }
+    ],
+    "audio": {
+        "bgm_style": "轻节奏",
+        "bgm_volume": 0.25,
+        "sfx_hints": []
+    },
+    "publish": {
+        "title": "冻干粉报价差一倍",
+        "description": "化妆品代工报价揭秘",
+        "tags": ["化妆品代工", "冻干粉"]
+    }
+}
+
+
+def test_generate_from_plan_basic():
+    """generate_from_plan 应返回非空字符串草稿名"""
+    gen = DraftGenerator(CONFIG_PATH)
+    material_mgr = MaterialManager(gen.material_root)
+    material_mgr.scan()
+
+    draft_name = gen.generate_from_plan(VALID_PLAN_FOR_TEST, material_mgr, platform="抖音")
+    assert draft_name is not None
+    assert isinstance(draft_name, str)
+
+
+def test_generate_from_plan_preserves_meta():
+    """生成的草稿名应包含 meta.theme"""
+    gen = DraftGenerator(CONFIG_PATH)
+    material_mgr = MaterialManager(gen.material_root)
+    material_mgr.scan()
+
+    plan = dict(VALID_PLAN_FOR_TEST)
+    plan["meta"] = dict(VALID_PLAN_FOR_TEST["meta"])
+    plan["meta"]["theme"] = "测试主题唯一值XYZ"
+
+    draft_name = gen.generate_from_plan(plan, material_mgr, platform="抖音")
+    assert "测试主题唯一值XYZ" in draft_name
+
+
+def test_generate_from_plan_empty_materials():
+    """素材库为空时不应崩溃"""
+    gen = DraftGenerator(CONFIG_PATH)
+    empty_mgr = MaterialManager("/nonexistent/material_root_999")
+    empty_mgr.scan()
+
+    draft_name = gen.generate_from_plan(VALID_PLAN_FOR_TEST, empty_mgr, platform="抖音")
+    assert draft_name is not None
