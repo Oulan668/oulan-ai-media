@@ -65,3 +65,10 @@ transition:
 
 # 输出目录
 output_dir: "l:/欧兰AI新媒体/09_脚本管理/video_pipeline/output"
+
+# AI Brain 配置
+ai_brain:
+  model: claude-sonnet-4-6
+  api_key_env: ANTHROPIC_API_KEY
+  max_tokens: 4096
+  temperature: 0.3
