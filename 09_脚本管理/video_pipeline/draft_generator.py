@@ -1,0 +1,262 @@
+"""
+draft_generator.py — 剪映草稿生成器
+
+根据解析后的剪辑指令和素材匹配结果，调用pyJianYingDraft生成剪映专业版草稿文件。
+"""
+
+import os
+import yaml
+from pyJianYingDraft import (
+    DraftFolder, Timerange, SEC, tim,
+    VideoSegment, AudioSegment, TextSegment,
+    TrackType, FontType,
+    TextStyle, TextBorder, TextBackground,
+)
+
+
+class DraftGenerator:
+    """剪映草稿生成器"""
+
+    # 平台 → (width, height)
+    PLATFORM_SIZES = {
+        "抖音": (1080, 1920),
+        "视频号": (1080, 1920),
+        "快手": (1080, 1920),
+        "B站": (1920, 1080),
+        "bilibili": (1920, 1080),
+        "小红书": (1080, 1440),
+    }
+
+    def __init__(self, config_path):
+        with open(config_path, "r", encoding="utf-8") as f:
+            self.config = yaml.safe_load(f)
+
+        self.draft_dir = self.config.get("jianying_draft_dir", "")
+        if not os.path.isdir(self.draft_dir):
+            os.makedirs(self.draft_dir, exist_ok=True)
+
+        self.material_root = self.config.get("material_root", "")
+        self.fps = self.config.get("defaults", {}).get("fps", 30)
+        self.subtitle_styles = self.config.get("subtitle_styles", {})
+        self.bgm_presets = self.config.get("bgm_presets", {})
+        self.transition_config = self.config.get("transition", {})
+
+        defaults = self.config.get("defaults", {})
+        self.default_vertical = (
+            defaults.get("vertical", {}).get("width", 1080),
+            defaults.get("vertical", {}).get("height", 1920),
+        )
+        self.default_horizontal = (
+            defaults.get("horizontal", {}).get("width", 1920),
+            defaults.get("horizontal", {}).get("height", 1080),
+        )
+
+    def generate(self, parsed_data, material_mgr, draft_name=None, platform=None):
+        """
+        生成剪映草稿文件。
+
+        参数:
+            parsed_data: script_parser.parse_project() 的返回值
+            material_mgr: MaterialManager 实例（已scan）
+            draft_name: 草稿名称，默认用parsed_data['title']
+            platform: 平台名称，默认用parsed_data['platform']
+
+        返回:
+            str: 草稿名称
+        """
+        # 1. 确定名称和平台
+        if draft_name is None:
+            draft_name = parsed_data.get("title", "untitled")
+
+        if platform is None:
+            platform = parsed_data.get("platform", "抖音")
+
+        # 清理草稿名称（去掉不适合文件名的字符）
+        draft_name = "".join(c for c in draft_name if c not in r'\/:*?"<>|')
+
+        # 2. 确定尺寸
+        width, height = self.PLATFORM_SIZES.get(platform, self.default_vertical)
+
+        # 3. 创建草稿
+        folder = DraftFolder(self.draft_dir)
+        script = folder.create_draft(
+            draft_name, width=width, height=height, fps=self.fps, allow_replace=True
+        )
+
+        # 4. 添加轨道
+        script.add_track(TrackType.video, "main_video")
+        script.add_track(TrackType.video, "broll_video", relative_index=1)
+        script.add_track(TrackType.text, "subtitle")
+        script.add_track(TrackType.audio, "bgm")
+
+        # 5. 添加A-roll视频片段 + 字幕
+        timeline = parsed_data.get("timeline", [])
+        for seg in timeline:
+            if seg.get("type") != "a_roll":
+                continue
+
+            start_s = seg["start"]
+            end_s = seg["end"]
+            duration_s = end_s - start_s
+            if duration_s <= 0:
+                continue
+
+            tr = Timerange(start=int(start_s * SEC), duration=int(duration_s * SEC))
+
+            # 查找口播素材
+            oral_files = material_mgr.find_oral_material(seg.get("scene", ""))
+            if not oral_files:
+                oral_files = material_mgr.find_oral_material("")
+            if oral_files:
+                try:
+                    video_seg = VideoSegment(oral_files[0], target_timerange=tr)
+                    script.add_segment(video_seg, "main_video")
+                except (ValueError, FileNotFoundError) as e:
+                    print(f"[DraftGenerator] 口播素材加载失败，跳过: {oral_files[0]} ({e})")
+
+            # 添加字幕
+            dialogue = seg.get("dialogue", "")
+            if dialogue:
+                style_name = seg.get("subtitle_style", "body")
+                text_seg = self._make_text_segment(dialogue, tr, style_name)
+                if text_seg:
+                    script.add_segment(text_seg, "subtitle")
+
+        # 6. 添加B-roll副轨
+        broll_plan = parsed_data.get("broll", [])
+        if broll_plan:
+            broll_matched = material_mgr.match_broll(broll_plan)
+            for item in broll_matched:
+                matched_file = item.get("matched_file")
+                if not matched_file:
+                    desc = item.get("description", "")
+                    print(f"[DraftGenerator] B-roll无匹配素材，跳过: {desc}")
+                    continue
+
+                insert_shot = item.get("insert_at_shot", 0)
+                b_dur_s = item.get("duration", 3)
+
+                # 找到对应镜号的a_roll段落作为插入点
+                anchor_seg = self._find_segment_by_shot(timeline, insert_shot)
+                if anchor_seg:
+                    b_start = anchor_seg["start"]
+                else:
+                    b_start = 0
+
+                tr = Timerange(start=int(b_start * SEC), duration=int(b_dur_s * SEC))
+                try:
+                    broll_seg = VideoSegment(matched_file, target_timerange=tr)
+                    broll_seg.add_background_filling("blur", blur=0.0625)
+                    script.add_segment(broll_seg, "broll_video")
+                except (ValueError, FileNotFoundError) as e:
+                    print(f"[DraftGenerator] B-roll素材加载失败，跳过: {matched_file} ({e})")
+
+        # 7. 添加BGM
+        video_type = parsed_data.get("video_type", "oral")
+        bgm_file = self._find_bgm_file(video_type, material_mgr)
+        if bgm_file:
+            try:
+                total_dur = parsed_data.get("total_duration", 60)
+                bgm_tr = Timerange(start=0, duration=int(total_dur * SEC))
+                bgm_seg = AudioSegment(bgm_file, target_timerange=bgm_tr, volume=0.3)
+                script.add_segment(bgm_seg, "bgm")
+            except (ValueError, FileNotFoundError) as e:
+                print(f"[DraftGenerator] BGM加载失败，跳过: {bgm_file} ({e})")
+        else:
+            print(f"[DraftGenerator] BGM未找到，类型={video_type}，跳过BGM")
+
+        # 8. 保存
+        script.save()
+        print(f"[DraftGenerator] 草稿已生成: {draft_name}")
+        return draft_name
+
+    # ---- 内部方法 ----
+
+    def _make_text_segment(self, text, timerange, style_name):
+        """根据样式配置创建TextSegment"""
+        style_cfg = self.subtitle_styles.get(style_name, self.subtitle_styles.get("body", {}))
+
+        # TextStyle
+        ts = TextStyle(
+            size=style_cfg.get("size", 6.5),
+            bold=style_cfg.get("bold", False),
+            color=tuple(style_cfg.get("color", [1.0, 1.0, 1.0])),
+            align=style_cfg.get("align", 1),
+            auto_wrapping=True,
+            max_line_width=0.85,
+        )
+
+        # TextBorder
+        border = TextBorder(
+            color=tuple(style_cfg.get("border_color", [0.0, 0.0, 0.0])),
+            width=style_cfg.get("border_width", 35.0),
+        )
+
+        # TextBackground（cta样式有背景）
+        bg = None
+        bg_color = style_cfg.get("background_color")
+        if bg_color:
+            bg = TextBackground(
+                color=bg_color,
+                alpha=style_cfg.get("background_alpha", 0.8),
+                round_radius=0.3,
+                height=0.08,
+                width=0.5,
+            )
+
+        return TextSegment(
+            text,
+            timerange,
+            font=FontType.SourceHanSansCN_Regular,
+            style=ts,
+            border=border,
+            background=bg,
+        )
+
+    def _find_bgm_file(self, video_type, material_mgr):
+        """根据视频类型查找BGM文件"""
+        # 先从bgm_presets获取预设路径
+        preset = self.bgm_presets.get(video_type)
+        if preset:
+            full_path = os.path.join(material_mgr.root, "bgm", preset)
+            if os.path.isfile(full_path):
+                return full_path
+
+        # 回退：用material_mgr按风格关键词查找
+        style_map = {
+            "oral": "轻节奏",
+            "vlog": "科技感",
+            "interview": "温暖",
+            "case": "轻节奏",
+        }
+        keyword = style_map.get(video_type, "轻节奏")
+        bgm_files = material_mgr.find_bgm(keyword)
+        return bgm_files[0] if bgm_files else None
+
+    @staticmethod
+    def _find_segment_by_shot(timeline, shot_number):
+        """根据镜号找到timeline中对应的段落"""
+        for seg in timeline:
+            if seg.get("index") == shot_number:
+                return seg
+        return None
+
+
+# ---------- CLI ----------
+if __name__ == "__main__":
+    import sys
+    from script_parser import parse_project
+    from material_manager import MaterialManager
+    from config_loader import load_config
+
+    config_path = os.path.join(os.path.dirname(__file__), "config.yaml")
+    gen = DraftGenerator(config_path)
+
+    proj = sys.argv[1] if len(sys.argv) > 1 else r"l:/欧兰AI新媒体/03_创作区/视频/2026-05-04_oral_冻干粉成本拆解"
+    parsed = parse_project(proj)
+
+    mgr = MaterialManager(gen.material_root)
+    mgr.scan()
+
+    name = gen.generate(parsed, mgr)
+    print(f"Done: {name}")

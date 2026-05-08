@@ -1,0 +1,67 @@
+# 剪映草稿目录
+jianying_draft_dir: "C:/Users/OLCTD/AppData/Local/JianyingPro/User Data/Projects/com.lveditor.draft"
+
+# 素材库根目录
+material_root: "l:/欧兰AI新媒体/08_素材库/视频素材"
+
+# 默认视频参数
+defaults:
+  fps: 30
+  vertical:
+    width: 1080
+    height: 1920
+  horizontal:
+    width: 1920
+    height: 1080
+
+# BGM预设（相对于material_root/bgm/的路径）
+bgm_presets:
+  oral: "轻节奏/轻节奏_01.mp3"
+  vlog: "科技感/科技感_01.mp3"
+  interview: "温暖/温暖_01.mp3"
+  case: "轻节奏/轻节奏_02.mp3"
+
+# 字幕样式
+subtitle_styles:
+  hook:
+    size: 8.0
+    bold: true
+    color: [1.0, 1.0, 1.0]
+    border_width: 40.0
+    border_color: [0.0, 0.0, 0.0]
+    align: 1
+    position_y: 0.0
+  body:
+    size: 6.5
+    bold: false
+    color: [1.0, 1.0, 1.0]
+    border_width: 35.0
+    border_color: [0.0, 0.0, 0.0]
+    align: 1
+    position_y: -0.3
+  data:
+    size: 8.0
+    bold: true
+    color: [1.0, 0.84, 0.0]
+    border_width: 40.0
+    border_color: [0.0, 0.0, 0.0]
+    align: 1
+    position_y: 0.0
+  cta:
+    size: 7.5
+    bold: true
+    color: [1.0, 1.0, 1.0]
+    border_width: 35.0
+    border_color: [0.0, 0.0, 0.0]
+    align: 1
+    position_y: 0.0
+    background_color: "#FFD700"
+    background_alpha: 0.8
+
+# 转场设置
+transition:
+  type: "淡化"
+  duration_ms: 500
+
+# 输出目录
+output_dir: "l:/欧兰AI新媒体/09_脚本管理/video_pipeline/output"
