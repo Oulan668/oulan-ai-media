@@ -79,3 +79,19 @@ audio:
   bgm_fade_out: 3
   bgm_volume: 0.25
   target_lufs: -14
+
+# 封面引擎配置
+cover:
+  default_frame_sec: 2
+  font_size_ratio: 12
+
+# 特效引擎配置
+fx:
+  text_pop:
+    duration: 3
+    font_size_ratio: 8
+  keyword_highlight:
+    duration: 3
+    font_size_ratio: 10
+    color: "yellow"
+    border_color: "red"
