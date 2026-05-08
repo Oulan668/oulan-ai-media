@@ -98,6 +98,39 @@ def parse_and_validate(raw_json):
     if not data["publish"]:
         raise ValueError("publish 不能为空")
 
+    # 可选字段：fx / sfx
+    for i, seg in enumerate(timeline):
+        if "fx" in seg and seg["fx"] is not None:
+            if not isinstance(seg["fx"], list):
+                raise ValueError(f"timeline[{i}].fx 必须是数组")
+            for j, fx in enumerate(seg["fx"]):
+                if "type" not in fx or "timing" not in fx:
+                    raise ValueError(f"timeline[{i}].fx[{j}] 缺少 type 或 timing")
+
+        # 可选字段：sfx
+        if "sfx" in seg and seg["sfx"] is not None:
+            if not isinstance(seg["sfx"], list):
+                raise ValueError(f"timeline[{i}].sfx 必须是数组")
+            for j, sfx in enumerate(seg["sfx"]):
+                if "type" not in sfx or "timing" not in sfx:
+                    raise ValueError(f"timeline[{i}].sfx[{j}] 缺少 type 或 timing")
+
+    # 可选字段：cover
+    if "cover" in data and data["cover"] is not None:
+        cover = data["cover"]
+        if not isinstance(cover, dict):
+            raise ValueError("cover 必须是对象")
+        if "frame_sec" not in cover or "text" not in cover:
+            raise ValueError("cover 缺少 frame_sec 或 text")
+
+    # 可选字段：transitions
+    if "transitions" in data and data["transitions"] is not None:
+        if not isinstance(data["transitions"], list):
+            raise ValueError("transitions 必须是数组")
+        for i, tr in enumerate(data["transitions"]):
+            if "after_segment" not in tr or "type" not in tr:
+                raise ValueError(f"transitions[{i}] 缺少 after_segment 或 type")
+
     return data
 
 
