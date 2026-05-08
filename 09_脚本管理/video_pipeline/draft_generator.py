@@ -12,6 +12,7 @@ from pyJianYingDraft import (
     TrackType, FontType,
     TextStyle, TextBorder, TextBackground,
 )
+from pyJianYingDraft.metadata import TextIntro
 
 
 class DraftGenerator:
@@ -103,6 +104,10 @@ class DraftGenerator:
         if not oral_files:
             oral_files = material_mgr.find_oral_material("")
         oral_path = oral_files[0] if oral_files else None
+
+        if not oral_path:
+            print(f"[DraftGenerator] ⚠ 未找到口播素材，草稿将不含视频内容。"
+                  f"请将口播视频放入素材库的「口播」目录。")
 
         a_roll_segs = []
         for seg in timeline:
@@ -245,6 +250,10 @@ class DraftGenerator:
             oral_files = material_mgr.find_oral_material("")
         oral_path = oral_files[0] if oral_files else None
 
+        if not oral_path:
+            print(f"[DraftGenerator] ⚠ 未找到口播素材，草稿将不含视频内容。"
+                  f"请将口播视频放入素材库的「口播」目录。")
+
         # 读取 plan 级别的转场配置（优先于 config 默认值）
         plan_transitions = {tr["after_segment"]: tr for tr in plan.get("transitions", [])}
 
@@ -299,6 +308,8 @@ class DraftGenerator:
                 style_name = seg.get("subtitle_style", "body")
                 text_seg = self._make_text_segment(dialogue, tr, style_name)
                 if text_seg:
+                    # 应用 fx 文字动画
+                    self._apply_fx(text_seg, seg.get("fx", []))
                     script.add_segment(text_seg, "subtitle")
 
             # 处理 inline broll_hint
@@ -399,6 +410,23 @@ class DraftGenerator:
             border=border,
             background=bg,
         )
+
+    # fx 类型 → TextIntro 动画映射
+    FX_ANIMATION_MAP = {
+        "text_pop": TextIntro.弹入,
+        "keyword_highlight": TextIntro.放大,
+    }
+
+    def _apply_fx(self, text_seg, fx_list):
+        """将 fx 指令应用到 TextSegment 上（原生文字动画）。"""
+        for fx in fx_list:
+            fx_type = fx.get("type", "")
+            anim = self.FX_ANIMATION_MAP.get(fx_type)
+            if anim:
+                try:
+                    text_seg.add_animation(anim)
+                except ValueError:
+                    pass  # 同类型动画只能加一次
 
     def _find_bgm_file(self, video_type, material_mgr):
         """根据视频类型查找BGM文件"""

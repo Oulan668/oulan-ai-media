@@ -268,3 +268,53 @@ def test_find_sfx_returns_list():
     mgr.scan()
     result = mgr.find_sfx("ding")
     assert isinstance(result, list)
+
+
+# ---- fx 特效测试 ----
+
+PLAN_WITH_FX = {
+    "meta": {
+        "theme": "测试特效",
+        "video_type": "oral",
+        "duration_target": 10,
+        "platforms": ["抖音"],
+        "hook_strategy": "数字冲击"
+    },
+    "timeline": [
+        {
+            "index": 1,
+            "start": 0,
+            "end": 5,
+            "type": "a_roll",
+            "shot": "中景",
+            "dialogue": "只要三块钱",
+            "subtitle_style": "hook",
+            "broll_hint": None,
+            "fx": [{"type": "text_pop", "target": "三块钱", "timing": 2}]
+        },
+        {
+            "index": 2,
+            "start": 5,
+            "end": 10,
+            "type": "a_roll",
+            "shot": "近景",
+            "dialogue": "成本只要五毛",
+            "subtitle_style": "data",
+            "broll_hint": None,
+            "fx": [{"type": "keyword_highlight", "target": "五毛", "timing": 6}]
+        }
+    ],
+    "audio": {"bgm_style": "轻节奏", "bgm_volume": 0.25},
+    "publish": {"title": "测试特效", "description": "", "tags": []}
+}
+
+
+def test_generate_from_plan_with_fx():
+    """有 fx 指令的 plan 应正常生成"""
+    gen = DraftGenerator(CONFIG_PATH)
+    material_mgr = MaterialManager(gen.material_root)
+    material_mgr.scan()
+
+    draft_name = gen.generate_from_plan(PLAN_WITH_FX, material_mgr, platform="抖音")
+    assert draft_name is not None
+    assert isinstance(draft_name, str)
