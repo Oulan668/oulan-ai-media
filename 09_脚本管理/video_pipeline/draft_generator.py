@@ -236,6 +236,7 @@ class DraftGenerator:
         script.add_track(TrackType.video, "broll_video", relative_index=1)
         script.add_track(TrackType.text, "subtitle")
         script.add_track(TrackType.audio, "bgm")
+        script.add_track(TrackType.audio, "sfx")
 
         # 5. 口播素材只找一次
         timeline = plan.get("timeline", [])
@@ -243,6 +244,9 @@ class DraftGenerator:
         if not oral_files:
             oral_files = material_mgr.find_oral_material("")
         oral_path = oral_files[0] if oral_files else None
+
+        # 读取 plan 级别的转场配置（优先于 config 默认值）
+        plan_transitions = {tr["after_segment"]: tr for tr in plan.get("transitions", [])}
 
         # 6. 添加A-roll视频片段 + 字幕
         a_roll_segs = []
@@ -264,11 +268,17 @@ class DraftGenerator:
                 try:
                     video_seg = VideoSegment(oral_path, target_timerange=tr, source_timerange=src_tr)
 
-                    # 片段间自动加转场
+                    # 片段间转场：优先用 plan 的 transitions，否则用 config 默认
                     if a_roll_segs:
                         from pyJianYingDraft import TransitionType
-                        trans_type_str = self.transition_config.get("type", "淡化")
-                        trans_dur = self.transition_config.get("duration_ms", 300)
+                        prev_index = a_roll_segs[-1]["index"]
+                        plan_trans = plan_transitions.get(prev_index)
+                        if plan_trans:
+                            trans_type_str = plan_trans.get("type", "淡化")
+                            trans_dur = plan_trans.get("duration_ms", 300)
+                        else:
+                            trans_type_str = self.transition_config.get("type", "淡化")
+                            trans_dur = self.transition_config.get("duration_ms", 300)
                         trans_enum = getattr(TransitionType, trans_type_str, None)
                         if trans_enum:
                             video_seg.add_transition(trans_enum, duration=tim(f"{trans_dur}ms"))
@@ -306,6 +316,24 @@ class DraftGenerator:
                         print(f"[DraftGenerator] B-roll素材加载失败，跳过: {broll_hint} ({e})")
                 else:
                     print(f"[DraftGenerator] B-roll无匹配素材，跳过: {broll_hint}")
+
+            # 处理 sfx 音效
+            for sfx_inst in seg.get("sfx", []):
+                sfx_type = sfx_inst.get("type", "")
+                sfx_timing = sfx_inst.get("timing", start_s)
+                if not sfx_type:
+                    continue
+                sfx_files = material_mgr.find_sfx(sfx_type)
+                if sfx_files:
+                    sfx_dur = 1  # 音效默认 1 秒
+                    sfx_tr = Timerange(start=int(sfx_timing * SEC), duration=int(sfx_dur * SEC))
+                    try:
+                        sfx_seg = AudioSegment(sfx_files[0], target_timerange=sfx_tr, volume=0.8)
+                        script.add_segment(sfx_seg, "sfx")
+                    except (ValueError, FileNotFoundError) as e:
+                        print(f"[DraftGenerator] 音效加载失败，跳过: {sfx_type} ({e})")
+                else:
+                    print(f"[DraftGenerator] 音效未找到: {sfx_type}")
 
         # 7. 添加BGM
         audio_plan = plan.get("audio", {})

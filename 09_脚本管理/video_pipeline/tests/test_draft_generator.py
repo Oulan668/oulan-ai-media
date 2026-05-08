@@ -168,3 +168,103 @@ def test_generate_from_plan_empty_materials():
 
     draft_name = gen.generate_from_plan(VALID_PLAN_FOR_TEST, empty_mgr, platform="抖音")
     assert draft_name is not None
+
+
+# ---- sfx/transitions 测试 ----
+
+PLAN_WITH_SFX = {
+    "meta": {
+        "theme": "测试音效",
+        "video_type": "oral",
+        "duration_target": 10,
+        "platforms": ["抖音"],
+        "hook_strategy": "数字冲击"
+    },
+    "timeline": [
+        {
+            "index": 1,
+            "start": 0,
+            "end": 5,
+            "type": "a_roll",
+            "shot": "中景",
+            "dialogue": "你知道成本是多少吗？",
+            "subtitle_style": "hook",
+            "broll_hint": None,
+            "sfx": [{"type": "ding", "timing": 2.5}]
+        },
+        {
+            "index": 2,
+            "start": 5,
+            "end": 10,
+            "type": "a_roll",
+            "shot": "近景",
+            "dialogue": "只要三块钱。",
+            "subtitle_style": "data",
+            "broll_hint": None
+        }
+    ],
+    "audio": {
+        "bgm_style": "轻节奏",
+        "bgm_volume": 0.25
+    },
+    "publish": {
+        "title": "测试音效",
+        "description": "",
+        "tags": []
+    }
+}
+
+
+PLAN_WITH_TRANSITIONS = {
+    "meta": {
+        "theme": "测试转场",
+        "video_type": "oral",
+        "duration_target": 10,
+        "platforms": ["抖音"],
+        "hook_strategy": ""
+    },
+    "timeline": [
+        {
+            "index": 1, "start": 0, "end": 5, "type": "a_roll",
+            "shot": "中景", "dialogue": "第一段", "subtitle_style": "hook"
+        },
+        {
+            "index": 2, "start": 5, "end": 10, "type": "a_roll",
+            "shot": "近景", "dialogue": "第二段", "subtitle_style": "body"
+        }
+    ],
+    "transitions": [
+        {"after_segment": 1, "type": "闪白", "duration_ms": 400}
+    ],
+    "audio": {"bgm_style": "轻节奏", "bgm_volume": 0.25},
+    "publish": {"title": "测试转场", "description": "", "tags": []}
+}
+
+
+def test_generate_from_plan_with_sfx():
+    """有 sfx 指令的 plan 应正常生成（不崩溃）"""
+    gen = DraftGenerator(CONFIG_PATH)
+    material_mgr = MaterialManager(gen.material_root)
+    material_mgr.scan()
+
+    draft_name = gen.generate_from_plan(PLAN_WITH_SFX, material_mgr, platform="抖音")
+    assert draft_name is not None
+    assert isinstance(draft_name, str)
+
+
+def test_generate_from_plan_with_transitions():
+    """有 transitions 的 plan 应正常生成"""
+    gen = DraftGenerator(CONFIG_PATH)
+    material_mgr = MaterialManager(gen.material_root)
+    material_mgr.scan()
+
+    draft_name = gen.generate_from_plan(PLAN_WITH_TRANSITIONS, material_mgr, platform="抖音")
+    assert draft_name is not None
+
+
+def test_find_sfx_returns_list():
+    """find_sfx 应返回列表"""
+    mgr = MaterialManager("/nonexistent")
+    mgr.scan()
+    result = mgr.find_sfx("ding")
+    assert isinstance(result, list)
