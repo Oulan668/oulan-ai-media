@@ -100,3 +100,68 @@ def test_generate_editing_plan_with_api():
     assert result["meta"]["video_type"] == "oral"
     assert len(result["timeline"]) >= 3
     assert "抖音" in result["publish"]
+
+
+# ---- Round 3: 新字段验证测试 ----
+
+def test_parse_and_validate_accepts_fx_sfx():
+    """parse_and_validate 应接受含 fx/sfx 字段的 JSON"""
+    plan = {
+        "meta": {"video_type": "oral", "theme": "test", "tone": "test", "duration": 60, "platforms": ["抖音"], "hook_strategy": "test"},
+        "timeline": [
+            {"index": 1, "start": 0, "end": 5, "type": "a_roll", "shot": "中景", "dialogue": "test", "subtitle_style": "hook",
+             "fx": [{"type": "text_pop", "target": "3块", "timing": 2.5}],
+             "sfx": [{"type": "ding", "timing": 2.8}]}
+        ],
+        "audio": {"bgm_style": "轻节奏"},
+        "publish": {"title": "t", "description": "d", "tags": []}
+    }
+    result = parse_and_validate(json.dumps(plan))
+    assert result["timeline"][0]["fx"][0]["type"] == "text_pop"
+    assert result["timeline"][0]["sfx"][0]["timing"] == 2.8
+
+
+def test_parse_and_validate_accepts_cover():
+    """parse_and_validate 应接受 cover 字段"""
+    plan = {
+        "meta": {"video_type": "oral", "theme": "test", "tone": "test", "duration": 60, "platforms": ["抖音"], "hook_strategy": "test"},
+        "timeline": [
+            {"index": 1, "start": 0, "end": 5, "type": "a_roll", "shot": "中景", "dialogue": "test", "subtitle_style": "hook"}
+        ],
+        "audio": {"bgm_style": "轻节奏"},
+        "cover": {"frame_sec": 2, "text": "冻干粉成本\n不到3块？"},
+        "publish": {"title": "t", "description": "d", "tags": []}
+    }
+    result = parse_and_validate(json.dumps(plan))
+    assert result["cover"]["frame_sec"] == 2
+
+
+def test_parse_and_validate_accepts_transitions():
+    """parse_and_validate 应接受 transitions 字段"""
+    plan = {
+        "meta": {"video_type": "oral", "theme": "test", "tone": "test", "duration": 60, "platforms": ["抖音"], "hook_strategy": "test"},
+        "timeline": [
+            {"index": 1, "start": 0, "end": 5, "type": "a_roll", "shot": "中景", "dialogue": "test", "subtitle_style": "hook"}
+        ],
+        "transitions": [{"after_segment": 1, "type": "淡化", "duration_ms": 300}],
+        "audio": {"bgm_style": "轻节奏"},
+        "publish": {"title": "t", "description": "d", "tags": []}
+    }
+    result = parse_and_validate(json.dumps(plan))
+    assert result["transitions"][0]["type"] == "淡化"
+
+
+def test_parse_and_validate_rejects_invalid_fx():
+    """parse_and_validate 应拒绝缺少 type 的 fx"""
+    import pytest
+    plan = {
+        "meta": {"video_type": "oral", "theme": "test", "tone": "test", "duration": 60, "platforms": ["抖音"], "hook_strategy": "test"},
+        "timeline": [
+            {"index": 1, "start": 0, "end": 5, "type": "a_roll", "shot": "中景", "dialogue": "test", "subtitle_style": "hook",
+             "fx": [{"target": "3块", "timing": 2.5}]}
+        ],
+        "audio": {"bgm_style": "轻节奏"},
+        "publish": {"title": "t", "description": "d", "tags": []}
+    }
+    with pytest.raises(ValueError, match="缺少 type 或 timing"):
+        parse_and_validate(json.dumps(plan))

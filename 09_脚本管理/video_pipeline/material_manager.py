@@ -99,6 +99,16 @@ class MaterialManager:
                 results.extend(files)
         return results
 
+    def find_sfx(self, sfx_type):
+        """按类型找音效（文件名包含sfx_type的音频）"""
+        if not self._cache:
+            self.scan()
+        results = []
+        for f in self._cache.get("音效", []):
+            if sfx_type.lower() in os.path.basename(f).lower():
+                results.append(f)
+        return results
+
     def match_broll(self, broll_plan):
         """匹配B-roll计划到实际文件。
 

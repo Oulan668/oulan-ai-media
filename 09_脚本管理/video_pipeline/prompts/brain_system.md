@@ -24,6 +24,23 @@
 - **data**：数据段，黄色加粗，居中
 - **cta**：结尾引导，白色+金色底框
 
+## 特效类型
+
+- **text_pop**：文字弹出动画，用于强调关键数字（如"3块""28元"），持续3秒
+- **keyword_highlight**：关键词高亮（金字红框），用于重要数据
+
+## 音效类型
+
+- **ding**：叮一声，配合数据弹出
+- **whoosh**：嗖一声，配合转场
+- **pop**：弹出音效，配合文字出现
+
+## 转场类型
+
+- **淡化**：柔和过渡，默认转场
+- **闪白**：快速闪白，适合节奏切换
+- **推拉**：推拉效果
+
 ## 输出格式（严格JSON）
 
 你必须输出严格合法的JSON，结构如下：
@@ -35,7 +52,8 @@
     "theme": "视频主题",
     "tone": "内容调性描述",
     "duration": 60,
-    "platforms": ["抖音", "视频号"]
+    "platforms": ["抖音", "视频号"],
+    "hook_strategy": "钩子策略描述"
   },
   "timeline": [
     {
@@ -43,20 +61,41 @@
       "start": 0,
       "end": 3,
       "type": "a_roll",
+      "shot": "中景|近景|特写",
       "dialogue": "台词文本",
-      "subtitle_style": "hook|body|data|cta"
+      "subtitle_style": "hook|body|data|cta",
+      "broll_hint": "B-roll描述或null",
+      "fx": [{"type": "text_pop|keyword_highlight", "target": "高亮文字", "timing": 2.5}],
+      "sfx": [{"type": "ding|whoosh|pop", "timing": 2.8}]
     }
+  ],
+  "transitions": [
+    {"after_segment": 1, "type": "淡化|闪白|推拉", "duration_ms": 300}
   ],
   "audio": {
     "bgm_style": "轻节奏|科技感|温暖",
     "bgm_volume": 0.25
   },
+  "cover": {
+    "frame_sec": 2,
+    "text": "封面文字"
+  },
   "publish": {
-    "抖音": {"title": "标题", "tags": ["标签1", "标签2"]},
-    "视频号": {"title": "标题", "tags": ["标签1"]}
+    "title": "发布标题",
+    "description": "发布描述",
+    "tags": ["标签1", "标签2"]
   }
 }
 ```
+
+## 特效规则
+
+- hook段可加text_pop强调关键数字（如"3块""28元"）
+- data段可加keyword_highlight高亮关键数据
+- 每段最多1-2个特效，不要滥用
+- sfx音效配合特效时间点
+- transitions用于A-roll段落间转场
+- cover截取hook段或数据冲击段的关键帧
 
 ## 规则
 
