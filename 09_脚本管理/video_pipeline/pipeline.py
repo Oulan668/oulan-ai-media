@@ -83,21 +83,77 @@ def run_from_plan(plan, config_path):
     # ---- 引擎调度 ----
     engine_results = {}
 
-    # 音频引擎 — BGM 参数
+    # 音频引擎 — BGM 处理
     audio_plan = plan.get("audio", {})
+    bgm_style = audio_plan.get("bgm_style", "轻节奏")
+    bgm_volume = audio_plan.get("bgm_volume", 0.25)
+    total_dur = max(seg["end"] for seg in plan.get("timeline", [])) if plan.get("timeline") else 60
+
+    bgm_processed = None
+    try:
+        from audio_engine import process_bgm
+        # 用 material_mgr 查找 BGM
+        bgm_files = material_mgr.find_bgm(bgm_style)
+        if bgm_files:
+            bgm_processed = process_bgm(bgm_files[0], total_dur, volume=bgm_volume)
+    except Exception as e:
+        warnings.append(f"音频引擎异常: {e}")
+
     engine_results["audio"] = {
-        "bgm_style": audio_plan.get("bgm_style", "轻节奏"),
-        "bgm_volume": audio_plan.get("bgm_volume", 0.25),
-        "duration": max(seg["end"] for seg in plan.get("timeline", [])) if plan.get("timeline") else 60,
+        "bgm_style": bgm_style,
+        "bgm_volume": bgm_volume,
+        "duration": total_dur,
+        "bgm_processed_path": bgm_processed.path if bgm_processed else None,
     }
 
-    # 封面引擎 — 封面参数
+    # 素材引擎 — CLIP/关键词匹配 B-roll
+    try:
+        from material_engine import SemanticMatcher
+        matcher = SemanticMatcher(material_root=material_mgr.root if material_mgr.root else None)
+        broll_matches = []
+        for seg in plan.get("timeline", []):
+            hint = seg.get("broll_hint")
+            if hint:
+                matched = matcher.match(hint, top_k=1)
+                if matched:
+                    broll_matches.append({
+                        "segment_index": seg["index"],
+                        "hint": hint,
+                        "matched_path": matched[0].path,
+                        "score": matched[0].score,
+                        "method": matched[0].method,
+                    })
+        engine_results["broll_matching"] = broll_matches
+    except Exception as e:
+        warnings.append(f"素材引擎异常: {e}")
+
+    # 封面引擎 — 生成封面图
     cover_plan = plan.get("cover")
+    cover_result = None
     if cover_plan:
-        engine_results["cover"] = {
-            "frame_sec": cover_plan.get("frame_sec", 2),
-            "text": cover_plan.get("text", meta.get("theme", "")),
-        }
+        try:
+            from cover_engine import generate_cover
+            # 找第一个平台的口播视频（如果有）
+            oral_files = material_mgr.find_oral_material(meta.get("theme", ""))
+            if not oral_files:
+                oral_files = material_mgr.find_oral_material("")
+            video_path = oral_files[0] if oral_files else None
+
+            if video_path:
+                cover_result = generate_cover(
+                    video_path=video_path,
+                    frame_sec=cover_plan.get("frame_sec", 2),
+                    text=cover_plan.get("text", meta.get("theme", "")),
+                    platform=platforms[0] if platforms else "抖音",
+                )
+        except Exception as e:
+            warnings.append(f"封面引擎异常: {e}")
+
+    engine_results["cover"] = {
+        "frame_sec": cover_plan.get("frame_sec", 2) if cover_plan else None,
+        "text": cover_plan.get("text", "") if cover_plan else "",
+        "generated_path": cover_result.path if cover_result else None,
+    }
 
     # 发布文案引擎
     publish = plan.get("publish", {})
@@ -199,8 +255,33 @@ def _generate_report(plan, drafts, warnings, engine_results=None):
         if "cover" in engine_results:
             lines.append("### 封面")
             lines.append("")
-            lines.append(f"- 截取时间: {engine_results['cover']['frame_sec']}s")
-            lines.append(f"- 文字: {engine_results['cover']['text']}")
+            cover = engine_results["cover"]
+            lines.append(f"- 截取时间: {cover.get('frame_sec', 'N/A')}s")
+            lines.append(f"- 文字: {cover.get('text', 'N/A')}")
+            if cover.get("generated_path"):
+                lines.append(f"- 生成文件: `{cover['generated_path']}`")
+            lines.append("")
+
+        if "audio" in engine_results:
+            lines.append("### 音频")
+            lines.append("")
+            audio = engine_results["audio"]
+            lines.append(f"- BGM 风格: {audio.get('bgm_style', 'N/A')}")
+            lines.append(f"- 音量: {audio.get('bgm_volume', 'N/A')}")
+            if audio.get("bgm_processed_path"):
+                lines.append(f"- 处理后文件: `{audio['bgm_processed_path']}`")
+            lines.append("")
+
+        if "broll_matching" in engine_results and engine_results["broll_matching"]:
+            lines.append("### B-roll 匹配")
+            lines.append("")
+            for m in engine_results["broll_matching"]:
+                score = f"{m['score']:.2f}"
+                lines.append(
+                    f"- 段落{m['segment_index']}: \"{m['hint']}\" → "
+                    f"`{os.path.basename(m['matched_path'])}` "
+                    f"(相似度 {score}, {m['method']})"
+                )
             lines.append("")
 
     return "\n".join(lines)
