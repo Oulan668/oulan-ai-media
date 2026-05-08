@@ -305,8 +305,19 @@ class DraftGenerator:
         bgm_style = audio_plan.get("bgm_style", "轻节奏")
         bgm_volume = audio_plan.get("bgm_volume", 0.25)
 
-        bgm_files = material_mgr.find_bgm(bgm_style)
-        bgm_file = bgm_files[0] if bgm_files else None
+        # 先从bgm_presets中按风格值反查预设路径
+        bgm_file = None
+        for _type, preset in self.bgm_presets.items():
+            if bgm_style in preset or bgm_style == _type:
+                full_path = os.path.join(material_mgr.root, "bgm", preset)
+                if os.path.isfile(full_path):
+                    bgm_file = full_path
+                    break
+
+        # 回退：用material_mgr按风格关键词查找
+        if not bgm_file:
+            bgm_files = material_mgr.find_bgm(bgm_style)
+            bgm_file = bgm_files[0] if bgm_files else None
         if bgm_file:
             try:
                 total_dur = max(seg["end"] for seg in timeline) if timeline else 60
