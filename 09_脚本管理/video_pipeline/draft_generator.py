@@ -91,6 +91,14 @@ class DraftGenerator:
 
         # 5. 添加A-roll视频片段 + 字幕
         timeline = parsed_data.get("timeline", [])
+
+        # 口播素材只找一次
+        oral_files = material_mgr.find_oral_material(parsed_data.get("title", ""))
+        if not oral_files:
+            oral_files = material_mgr.find_oral_material("")
+        oral_path = oral_files[0] if oral_files else None
+
+        a_roll_segs = []
         for seg in timeline:
             if seg.get("type") != "a_roll":
                 continue
@@ -102,21 +110,34 @@ class DraftGenerator:
                 continue
 
             tr = Timerange(start=int(start_s * SEC), duration=int(duration_s * SEC))
+            src_tr = Timerange(start=int(start_s * SEC), duration=int(duration_s * SEC))
 
-            # 查找口播素材
-            oral_files = material_mgr.find_oral_material(seg.get("scene", ""))
-            if not oral_files:
-                oral_files = material_mgr.find_oral_material("")
-            if oral_files:
+            if oral_path:
                 try:
-                    video_seg = VideoSegment(oral_files[0], target_timerange=tr)
+                    video_seg = VideoSegment(oral_path, target_timerange=tr, source_timerange=src_tr)
+
+                    # 片段间自动加转场（第一个片段除外）
+                    if a_roll_segs:
+                        from pyJianYingDraft import TransitionType
+                        trans_type_str = self.transition_config.get("type", "淡化")
+                        trans_dur = self.transition_config.get("duration_ms", 300)
+                        trans_enum = getattr(TransitionType, trans_type_str, None)
+                        if trans_enum:
+                            video_seg.add_transition(trans_enum, duration=tim(f"{trans_dur}ms"))
+
                     script.add_segment(video_seg, "main_video")
+                    a_roll_segs.append(seg)
                 except (ValueError, FileNotFoundError) as e:
-                    print(f"[DraftGenerator] 口播素材加载失败，跳过: {oral_files[0]} ({e})")
+                    print(f"[DraftGenerator] 口播素材加载失败，跳过: {oral_path} ({e})")
 
             # 添加字幕
             dialogue = seg.get("dialogue", "")
             if dialogue:
+                # 长句自动断行
+                if len(dialogue) > 14 and "\n" not in dialogue:
+                    mid = len(dialogue) // 2
+                    dialogue = dialogue[:mid] + "\n" + dialogue[mid:]
+
                 style_name = seg.get("subtitle_style", "body")
                 text_seg = self._make_text_segment(dialogue, tr, style_name)
                 if text_seg:
@@ -157,7 +178,7 @@ class DraftGenerator:
         if bgm_file:
             try:
                 total_dur = parsed_data.get("total_duration", 60)
-                bgm_tr = Timerange(start=0, duration=int(total_dur * SEC))
+                bgm_tr = Timerange(start=0, duration=int((total_dur + 10) * SEC))
                 bgm_seg = AudioSegment(bgm_file, target_timerange=bgm_tr, volume=0.3)
                 script.add_segment(bgm_seg, "bgm")
             except (ValueError, FileNotFoundError) as e:
