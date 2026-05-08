@@ -1,0 +1,344 @@
+#!/usr/bin/env python
+"""
+pipeline.py — 全链路自动剪辑编排器
+
+支持三种输入模式：
+  --require: 自然语言需求 → AI Brain → editing_plan → 生成草稿
+  --plan:    从 JSON 文件读取 editing_plan → 生成草稿
+  --project: 旧版项目目录 → script_parser → 转换为 editing_plan → 生成草稿
+
+用法:
+    python pipeline.py --require "冻干粉成本拆解口播，面向品牌方"
+    python pipeline.py --plan output/editing_plan_20260508_120000.json
+    python pipeline.py --project "03_创作区/视频/2026-05-04_oral_冻干粉成本拆解"
+    python pipeline.py --plan plan.json --dry-run
+"""
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime
+
+from config_loader import load_config, get_draft_dir, get_material_root
+from material_manager import MaterialManager
+
+
+def run_from_plan(plan, config_path):
+    """根据 editing_plan 生成剪映草稿。
+
+    参数:
+        plan: editing_plan 字典（已通过 parse_and_validate 验证）
+        config_path: config.yaml 路径
+
+    返回:
+        dict: {
+            "drafts": {平台名: 草稿名},
+            "publish": {发布信息},
+            "warnings": [警告信息列表],
+            "report": "markdown格式报告"
+        }
+    """
+    from draft_generator import DraftGenerator
+
+    config = load_config(config_path)
+
+    # 扫描素材库
+    try:
+        material_root = get_material_root(config)
+    except FileNotFoundError:
+        material_root = ""
+    material_mgr = MaterialManager(material_root)
+    material_mgr.scan()
+
+    gen = DraftGenerator(config_path)
+
+    # 为每个平台生成草稿
+    meta = plan.get("meta", {})
+    platforms = meta.get("platforms", ["抖音"])
+    drafts = {}
+    warnings = []
+
+    for platform in platforms:
+        draft_name = f"{meta.get('theme', 'untitled')}_{platform}"
+        try:
+            result_name = gen.generate_from_plan(plan, material_mgr,
+                                                  draft_name=draft_name,
+                                                  platform=platform)
+            drafts[platform] = result_name
+        except Exception as e:
+            msg = f"{platform} 草稿生成失败: {e}"
+            print(f"[Pipeline] {msg}")
+            warnings.append(msg)
+            drafts[platform] = None
+
+    # 检查 B-roll 匹配
+    for seg in plan.get("timeline", []):
+        hint = seg.get("broll_hint")
+        if hint:
+            matched = material_mgr.find_broll(hint)
+            if not matched:
+                warnings.append(f"段落{seg['index']}的B-roll '{hint}' 无匹配素材")
+
+    # 生成报告
+    report = _generate_report(plan, drafts, warnings)
+
+    publish = plan.get("publish", {})
+
+    return {
+        "drafts": drafts,
+        "publish": publish,
+        "warnings": warnings,
+        "report": report,
+    }
+
+
+def _generate_report(plan, drafts, warnings):
+    """生成 markdown 格式的执行报告。"""
+    meta = plan.get("meta", {})
+    lines = []
+    lines.append("# 剪辑执行报告")
+    lines.append("")
+    lines.append(f"- **主题**: {meta.get('theme', 'N/A')}")
+    lines.append(f"- **类型**: {meta.get('video_type', 'N/A')}")
+    lines.append(f"- **目标时长**: {meta.get('duration_target', 'N/A')}秒")
+    lines.append(f"- **平台**: {', '.join(meta.get('platforms', []))}")
+    lines.append(f"- **生成时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    lines.append("")
+
+    lines.append("## 生成结果")
+    lines.append("")
+    for platform, name in drafts.items():
+        status = f"`{name}`" if name else "失败"
+        lines.append(f"- **{platform}**: {status}")
+    lines.append("")
+
+    lines.append("## 时间线概览")
+    lines.append("")
+    for seg in plan.get("timeline", []):
+        style_label = {
+            "hook": "HOOK",
+            "body": "BODY",
+            "data": "DATA",
+            "cta": "CTA",
+        }
+        label = style_label.get(seg.get("subtitle_style", ""), "SEG")
+        broll = f" [B-roll: {seg['broll_hint']}]" if seg.get("broll_hint") else ""
+        lines.append(
+            f"- {label} [{seg['start']}s-{seg['end']}s] "
+            f"{seg.get('dialogue', '')[:30]}{broll}"
+        )
+    lines.append("")
+
+    if warnings:
+        lines.append("## 警告")
+        lines.append("")
+        for w in warnings:
+            lines.append(f"- {w}")
+        lines.append("")
+
+    publish = plan.get("publish", {})
+    lines.append("## 发布信息")
+    lines.append("")
+    lines.append(f"- **标题**: {publish.get('title', 'N/A')}")
+    lines.append(f"- **描述**: {publish.get('description', 'N/A')}")
+    lines.append(f"- **标签**: {', '.join(publish.get('tags', []))}")
+
+    return "\n".join(lines)
+
+
+def _legacy_to_plan(parsed):
+    """将 script_parser.parse_project() 的输出转换为 editing_plan 格式。
+
+    参数:
+        parsed: script_parser.parse_project() 的返回值
+
+    返回:
+        dict: editing_plan 格式
+    """
+    timeline = []
+    for seg in parsed.get("timeline", []):
+        timeline.append({
+            "index": seg.get("index", 0),
+            "start": seg.get("start", 0),
+            "end": seg.get("end", 0),
+            "type": seg.get("type", "a_roll"),
+            "shot": seg.get("shot", ""),
+            "dialogue": seg.get("dialogue", ""),
+            "subtitle_style": seg.get("subtitle_style", "body"),
+            "broll_hint": None,
+        })
+
+    video_type = parsed.get("video_type", "oral")
+    platform_raw = parsed.get("platform", "抖音")
+    platforms = [p.strip() for p in platform_raw.split("/")]
+
+    return {
+        "meta": {
+            "theme": parsed.get("title", "未命名"),
+            "video_type": video_type,
+            "duration_target": parsed.get("duration", 60),
+            "platforms": platforms,
+            "hook_strategy": "legacy模式",
+        },
+        "timeline": timeline,
+        "audio": {
+            "bgm_style": parsed.get("video_type", "oral"),
+            "bgm_volume": 0.25,
+            "sfx_hints": [],
+        },
+        "publish": {
+            "title": parsed.get("title", ""),
+            "description": "",
+            "tags": [],
+        },
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="全链路自动剪辑编排器",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+用法示例:
+  python pipeline.py --require "冻干粉成本拆解口播，面向品牌方"
+  python pipeline.py --plan output/editing_plan_xxx.json
+  python pipeline.py --project "03_创作区/视频/2026-05-04_oral_冻干粉成本拆解"
+  python pipeline.py --plan plan.json --dry-run
+        """,
+    )
+
+    mode_group = parser.add_mutually_exclusive_group(required=True)
+    mode_group.add_argument("--require", type=str, metavar="需求",
+                             help="自然语言需求，调用 AI Brain 生成剪辑方案")
+    mode_group.add_argument("--plan", type=str, metavar="JSON文件",
+                             help="从 JSON 文件读取 editing_plan")
+    mode_group.add_argument("--project", type=str, metavar="项目目录",
+                             help="旧版项目目录，通过 script_parser 解析")
+
+    parser.add_argument("--platforms", default=None,
+                         help="目标平台，逗号分隔（覆盖方案中的平台设置）")
+    parser.add_argument("--config", default=None,
+                         help="配置文件路径")
+    parser.add_argument("--dry-run", action="store_true",
+                         help="仅打印方案，不执行生成")
+
+    args = parser.parse_args()
+    config_path = args.config or os.path.join(os.path.dirname(__file__), "config.yaml")
+
+    print("=" * 60)
+    print("  商业级自动剪辑系统 — Pipeline 编排器")
+    print("=" * 60)
+    print()
+
+    # ---- 根据模式获取 editing_plan ----
+    plan = None
+
+    if args.require:
+        print("[模式] AI Brain — 自然语言需求")
+        print(f"[需求] {args.require}")
+        print()
+        from ai_brain import generate_editing_plan
+        plan = generate_editing_plan(args.require, config_path)
+
+        # 保存方案到文件
+        output_dir = os.path.join(os.path.dirname(__file__), "output")
+        os.makedirs(output_dir, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        plan_path = os.path.join(output_dir, f"editing_plan_{ts}.json")
+        with open(plan_path, "w", encoding="utf-8") as f:
+            json.dump(plan, f, ensure_ascii=False, indent=2)
+        print(f"[保存] 方案已保存: {plan_path}")
+        print()
+
+    elif args.plan:
+        print(f"[模式] 文件输入 — {args.plan}")
+        with open(args.plan, "r", encoding="utf-8") as f:
+            raw = f.read()
+        from ai_brain import parse_and_validate
+        plan = parse_and_validate(raw)
+        print("[验证] 方案验证通过")
+        print()
+
+    elif args.project:
+        print(f"[模式] 旧版项目 — {args.project}")
+        from script_parser import parse_project
+        parsed = parse_project(args.project)
+        plan = _legacy_to_plan(parsed)
+        print("[转换] 项目已转换为 editing_plan 格式")
+        print()
+
+    # ---- dry-run ----
+    if args.dry_run:
+        print("[Dry Run] 剪辑方案预览:")
+        print("-" * 40)
+        meta = plan.get("meta", {})
+        print(f"主题: {meta.get('theme')}")
+        print(f"类型: {meta.get('video_type')}")
+        print(f"目标时长: {meta.get('duration_target')}秒")
+        print(f"平台: {', '.join(meta.get('platforms', []))}")
+        print()
+        print("时间线:")
+        for seg in plan.get("timeline", []):
+            broll = f" [B-roll: {seg['broll_hint']}]" if seg.get("broll_hint") else ""
+            print(f"  {seg['index']:2d}. [{seg['start']:3d}s-{seg['end']:3d}s] "
+                  f"({seg.get('subtitle_style', 'body'):4s}) "
+                  f"{seg.get('dialogue', '')[:40]}{broll}")
+        print()
+        audio = plan.get("audio", {})
+        print(f"BGM: {audio.get('bgm_style')} (音量 {audio.get('bgm_volume', 0.25)})")
+        print()
+        publish = plan.get("publish", {})
+        print(f"发布标题: {publish.get('title')}")
+        print(f"标签: {', '.join(publish.get('tags', []))}")
+        print()
+        print("[Dry Run] 未执行草稿生成。")
+        return
+
+    # ---- 覆盖平台 ----
+    if args.platforms:
+        platforms = [p.strip() for p in args.platforms.split(",")]
+        plan["meta"]["platforms"] = platforms
+        print(f"[覆盖] 目标平台: {', '.join(platforms)}")
+        print()
+
+    # ---- 执行 ----
+    result = run_from_plan(plan, config_path)
+
+    # ---- 输出结果 ----
+    print()
+    print("-" * 60)
+    print("  执行结果")
+    print("-" * 60)
+    for platform, name in result["drafts"].items():
+        status = name if name else "失败"
+        print(f"  {platform}: {status}")
+
+    if result["warnings"]:
+        print()
+        print("  警告:")
+        for w in result["warnings"]:
+            print(f"    - {w}")
+
+    print()
+    publish = result.get("publish", {})
+    print(f"  发布标题: {publish.get('title', 'N/A')}")
+    print(f"  标签: {', '.join(publish.get('tags', []))}")
+
+    # 保存报告
+    output_dir = os.path.join(os.path.dirname(__file__), "output")
+    os.makedirs(output_dir, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    report_path = os.path.join(output_dir, f"report_{ts}.md")
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write(result["report"])
+    print(f"\n  报告已保存: {report_path}")
+
+    print()
+    print("=" * 60)
+    print("  完成！")
+    print("=" * 60)
+
+
+if __name__ == "__main__":
+    main()
