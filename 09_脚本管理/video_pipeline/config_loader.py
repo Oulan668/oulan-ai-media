@@ -42,11 +42,10 @@ def get_material_root(config):
 
 def get_api_key(config):
     """从环境变量获取 Claude API Key"""
-    import os
     env_name = config.get("ai_brain", {}).get("api_key_env", "ANTHROPIC_API_KEY")
     api_key = os.environ.get(env_name, "")
     if not api_key:
-        raise EnvironmentError(
+        raise OSError(
             f"未找到 API Key。请设置环境变量 {env_name}。"
         )
     return api_key
