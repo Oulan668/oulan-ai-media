@@ -80,20 +80,58 @@ def run_from_plan(plan, config_path):
             if not matched:
                 warnings.append(f"段落{seg['index']}的B-roll '{hint}' 无匹配素材")
 
-    # 生成报告
-    report = _generate_report(plan, drafts, warnings)
+    # ---- 引擎调度 ----
+    engine_results = {}
 
+    # 音频引擎 — BGM 参数
+    audio_plan = plan.get("audio", {})
+    engine_results["audio"] = {
+        "bgm_style": audio_plan.get("bgm_style", "轻节奏"),
+        "bgm_volume": audio_plan.get("bgm_volume", 0.25),
+        "duration": max(seg["end"] for seg in plan.get("timeline", [])) if plan.get("timeline") else 60,
+    }
+
+    # 封面引擎 — 封面参数
+    cover_plan = plan.get("cover")
+    if cover_plan:
+        engine_results["cover"] = {
+            "frame_sec": cover_plan.get("frame_sec", 2),
+            "text": cover_plan.get("text", meta.get("theme", "")),
+        }
+
+    # 发布文案引擎
     publish = plan.get("publish", {})
+    try:
+        from publish_engine import generate_publish_copy
+        publish_results = {}
+        for platform in platforms:
+            pub = generate_publish_copy(plan, platform, config_path)
+            publish_results[platform] = {
+                "title": pub.title,
+                "description": pub.description,
+                "tags": pub.tags,
+            }
+        engine_results["publish"] = publish_results
+        # 用第一个平台的文案覆盖 publish
+        if publish_results:
+            first_plat = list(publish_results.keys())[0]
+            publish = publish_results[first_plat]
+    except Exception as e:
+        warnings.append(f"文案引擎异常: {e}")
+
+    # 生成报告
+    report = _generate_report(plan, drafts, warnings, engine_results)
 
     return {
         "drafts": drafts,
         "publish": publish,
         "warnings": warnings,
         "report": report,
+        "engine_results": engine_results,
     }
 
 
-def _generate_report(plan, drafts, warnings):
+def _generate_report(plan, drafts, warnings, engine_results=None):
     """生成 markdown 格式的执行报告。"""
     meta = plan.get("meta", {})
     lines = []
@@ -143,6 +181,27 @@ def _generate_report(plan, drafts, warnings):
     lines.append(f"- **标题**: {publish.get('title', 'N/A')}")
     lines.append(f"- **描述**: {publish.get('description', 'N/A')}")
     lines.append(f"- **标签**: {', '.join(publish.get('tags', []))}")
+
+    if engine_results:
+        lines.append("")
+        lines.append("## 引擎执行结果")
+        lines.append("")
+
+        if "publish" in engine_results:
+            lines.append("### 文案生成")
+            lines.append("")
+            for plat, copy in engine_results["publish"].items():
+                lines.append(f"- **{plat}**: {copy.get('title', 'N/A')}")
+                if copy.get("tags"):
+                    lines.append(f"  标签: {', '.join(copy['tags'])}")
+            lines.append("")
+
+        if "cover" in engine_results:
+            lines.append("### 封面")
+            lines.append("")
+            lines.append(f"- 截取时间: {engine_results['cover']['frame_sec']}s")
+            lines.append(f"- 文字: {engine_results['cover']['text']}")
+            lines.append("")
 
     return "\n".join(lines)
 
