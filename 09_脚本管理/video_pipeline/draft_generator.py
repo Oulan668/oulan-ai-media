@@ -17,6 +17,12 @@ from pyJianYingDraft import (
 class DraftGenerator:
     """剪映草稿生成器"""
 
+    # 常量
+    MAX_SUBTITLE_CHARS = 14          # 超过此字数自动断行
+    BROLL_MAX_DURATION = 5           # B-roll 最大时长（秒）
+    BGM_TAIL_SECONDS = 10            # BGM 比视频多出的尾部时长
+    BROLL_BLUR = 0.0625              # B-roll 背景模糊系数 (1/16)
+
     # 平台 → (width, height)
     PLATFORM_SIZES = {
         "抖音": (1080, 1920),
@@ -134,7 +140,7 @@ class DraftGenerator:
             dialogue = seg.get("dialogue", "")
             if dialogue:
                 # 长句自动断行
-                if len(dialogue) > 14 and "\n" not in dialogue:
+                if len(dialogue) > self.MAX_SUBTITLE_CHARS and "\n" not in dialogue:
                     mid = len(dialogue) // 2
                     dialogue = dialogue[:mid] + "\n" + dialogue[mid:]
 
@@ -167,7 +173,7 @@ class DraftGenerator:
                 tr = Timerange(start=int(b_start * SEC), duration=int(b_dur_s * SEC))
                 try:
                     broll_seg = VideoSegment(matched_file, target_timerange=tr)
-                    broll_seg.add_background_filling("blur", blur=0.0625)
+                    broll_seg.add_background_filling("blur", blur=self.BROLL_BLUR)
                     script.add_segment(broll_seg, "broll_video")
                 except (ValueError, FileNotFoundError) as e:
                     print(f"[DraftGenerator] B-roll素材加载失败，跳过: {matched_file} ({e})")
@@ -178,7 +184,7 @@ class DraftGenerator:
         if bgm_file:
             try:
                 total_dur = parsed_data.get("total_duration", 60)
-                bgm_tr = Timerange(start=0, duration=int((total_dur + 10) * SEC))
+                bgm_tr = Timerange(start=0, duration=int((total_dur + self.BGM_TAIL_SECONDS) * SEC))
                 bgm_seg = AudioSegment(bgm_file, target_timerange=bgm_tr, volume=0.3)
                 script.add_segment(bgm_seg, "bgm")
             except (ValueError, FileNotFoundError) as e:
@@ -241,6 +247,7 @@ class DraftGenerator:
         # 6. 添加A-roll视频片段 + 字幕
         a_roll_segs = []
         for seg in timeline:
+            # 兼容 AI Brain 可能输出 "roll" 或 "a_roll"
             if seg.get("type") not in ("a_roll", "roll"):
                 continue
 
@@ -275,7 +282,7 @@ class DraftGenerator:
             dialogue = seg.get("dialogue", "")
             if dialogue:
                 # 长句自动断行
-                if len(dialogue) > 14 and "\n" not in dialogue:
+                if len(dialogue) > self.MAX_SUBTITLE_CHARS and "\n" not in dialogue:
                     mid = len(dialogue) // 2
                     dialogue = dialogue[:mid] + "\n" + dialogue[mid:]
 
@@ -289,11 +296,11 @@ class DraftGenerator:
             if broll_hint:
                 broll_files = material_mgr.find_broll(broll_hint)
                 if broll_files:
-                    b_dur_s = min(duration_s, 5)
+                    b_dur_s = min(duration_s, self.BROLL_MAX_DURATION)
                     b_tr = Timerange(start=int(start_s * SEC), duration=int(b_dur_s * SEC))
                     try:
                         broll_seg = VideoSegment(broll_files[0], target_timerange=b_tr)
-                        broll_seg.add_background_filling("blur", blur=0.0625)
+                        broll_seg.add_background_filling("blur", blur=self.BROLL_BLUR)
                         script.add_segment(broll_seg, "broll_video")
                     except (ValueError, FileNotFoundError) as e:
                         print(f"[DraftGenerator] B-roll素材加载失败，跳过: {broll_hint} ({e})")
@@ -305,23 +312,11 @@ class DraftGenerator:
         bgm_style = audio_plan.get("bgm_style", "轻节奏")
         bgm_volume = audio_plan.get("bgm_volume", 0.25)
 
-        # 先从bgm_presets中按风格值反查预设路径
-        bgm_file = None
-        for _type, preset in self.bgm_presets.items():
-            if bgm_style in preset or bgm_style == _type:
-                full_path = os.path.join(material_mgr.root, "bgm", preset)
-                if os.path.isfile(full_path):
-                    bgm_file = full_path
-                    break
-
-        # 回退：用material_mgr按风格关键词查找
-        if not bgm_file:
-            bgm_files = material_mgr.find_bgm(bgm_style)
-            bgm_file = bgm_files[0] if bgm_files else None
+        bgm_file = self._find_bgm_file_by_style(bgm_style, material_mgr)
         if bgm_file:
             try:
                 total_dur = max(seg["end"] for seg in timeline) if timeline else 60
-                bgm_tr = Timerange(start=0, duration=int((total_dur + 10) * SEC))
+                bgm_tr = Timerange(start=0, duration=int((total_dur + self.BGM_TAIL_SECONDS) * SEC))
                 bgm_seg = AudioSegment(bgm_file, target_timerange=bgm_tr, volume=bgm_volume)
                 script.add_segment(bgm_seg, "bgm")
             except (ValueError, FileNotFoundError) as e:
@@ -395,6 +390,19 @@ class DraftGenerator:
         }
         keyword = style_map.get(video_type, "轻节奏")
         bgm_files = material_mgr.find_bgm(keyword)
+        return bgm_files[0] if bgm_files else None
+
+    def _find_bgm_file_by_style(self, bgm_style, material_mgr):
+        """根据风格关键词查找BGM文件（用于 generate_from_plan）"""
+        # 先从bgm_presets中按风格值反查预设路径
+        for preset in self.bgm_presets.values():
+            if bgm_style in preset:
+                full_path = os.path.join(material_mgr.root, "bgm", preset)
+                if os.path.isfile(full_path):
+                    return full_path
+
+        # 回退：用material_mgr按风格关键词查找
+        bgm_files = material_mgr.find_bgm(bgm_style)
         return bgm_files[0] if bgm_files else None
 
     @staticmethod
