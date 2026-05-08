@@ -72,3 +72,10 @@ ai_brain:
   api_key_env: ANTHROPIC_API_KEY
   max_tokens: 4096
   temperature: 0.3
+
+# 音频引擎配置
+audio:
+  bgm_fade_in: 2
+  bgm_fade_out: 3
+  bgm_volume: 0.25
+  target_lufs: -14
