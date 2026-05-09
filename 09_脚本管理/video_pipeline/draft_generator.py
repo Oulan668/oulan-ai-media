@@ -189,8 +189,9 @@ class DraftGenerator:
         if bgm_file:
             try:
                 total_dur = parsed_data.get("total_duration", 60)
+                bgm_volume = self.config.get("audio", {}).get("bgm_volume", 0.25)
                 bgm_tr = Timerange(start=0, duration=int((total_dur + self.BGM_TAIL_SECONDS) * SEC))
-                bgm_seg = AudioSegment(bgm_file, target_timerange=bgm_tr, volume=0.3)
+                bgm_seg = AudioSegment(bgm_file, target_timerange=bgm_tr, volume=bgm_volume)
                 script.add_segment(bgm_seg, "bgm")
             except (ValueError, FileNotFoundError) as e:
                 print(f"[DraftGenerator] BGM加载失败，跳过: {bgm_file} ({e})")

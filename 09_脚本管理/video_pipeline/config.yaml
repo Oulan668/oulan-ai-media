@@ -95,3 +95,10 @@ fx:
     font_size_ratio: 10
     color: "yellow"
     border_color: "red"
+
+# Whisper 转录配置
+whisper:
+  model_size: base      # tiny/base/small/medium/large-v3
+  language: zh           # 语言代码
+  beam_size: 5
+  vad_filter: true
