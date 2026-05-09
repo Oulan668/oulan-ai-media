@@ -374,6 +374,8 @@ def main():
                          help="口播视频文件路径，配合 --require 使用时自动转录")
     parser.add_argument("--whisper-model", default="base",
                          help="Whisper 模型大小 (tiny/base/small/medium/large-v3)")
+    parser.add_argument("--hf", action="store_true",
+                         help="使用 HyperFrames 渲染动画视频（替代静态 PPT 截图）")
 
     args = parser.parse_args()
     config_path = args.config or os.path.join(os.path.dirname(__file__), "config.yaml")
@@ -512,41 +514,55 @@ def main():
         print(f"  方案已保存: {plan_path}")
         print()
 
-        # Step 3: 生成 PPT 幻灯片
-        print("[Step 3/4] 生成 PPT 幻灯片...")
-        from slide_generator import render_slides
+        # Step 3: 生成 PPT 幻灯片 / HyperFrames 视频
+        if args.hf:
+            print("[Step 3/4] 生成 HyperFrames 动画视频...")
+            from hyperframes_generator import generate_project, render_video
 
-        slides_dir = os.path.join(output_dir, "slides", ts)
-        slide_images = render_slides(plan, output_dir=slides_dir)
-        print(f"  幻灯片已生成: {len(slide_images)} 张")
-        print()
+            hf_dir = generate_project(plan)
+            print(f"  HF 项目已生成: {hf_dir}")
 
-        # Step 4: 生成画中画剪映草稿
-        print("[Step 4/4] 生成画中画剪映草稿...")
-        from draft_generator import DraftGenerator
+            print("[Step 4/4] 渲染 MP4...")
+            mp4_path = render_video(hf_dir)
+            print(f"  视频已渲染: {mp4_path}")
+            slide_images = []
+            draft_name = None
+        else:
+            print("[Step 3/4] 生成 PPT 幻灯片...")
+            from slide_generator import render_slides
 
-        config = load_config(config_path)
-        try:
-            material_root = get_material_root(config)
-        except FileNotFoundError:
-            material_root = ""
-        material_mgr = MaterialManager(material_root)
-        material_mgr.scan()
+            slides_dir = os.path.join(output_dir, "slides", ts)
+            slide_images = render_slides(plan, output_dir=slides_dir)
+            print(f"  幻灯片已生成: {len(slide_images)} 张")
+            print()
 
-        gen = DraftGenerator(config_path)
-        meta = plan.get("meta", {})
-        platforms = meta.get("platforms", ["抖音"])
-        primary_platform = platforms[0] if platforms else "抖音"
+            # Step 4: 生成画中画剪映草稿
+            print("[Step 4/4] 生成画中画剪映草稿...")
+            from draft_generator import DraftGenerator
 
-        draft_name = gen.generate_with_slides(
-            plan, material_mgr, slide_images,
-            draft_name=meta.get("theme", args.topic),
-            platform=primary_platform,
-        )
-        print(f"  草稿已生成: {draft_name}")
+            config = load_config(config_path)
+            try:
+                material_root = get_material_root(config)
+            except FileNotFoundError:
+                material_root = ""
+            material_mgr = MaterialManager(material_root)
+            material_mgr.scan()
+
+            gen = DraftGenerator(config_path)
+            meta = plan.get("meta", {})
+            platforms = meta.get("platforms", ["抖音"])
+            primary_platform = platforms[0] if platforms else "抖音"
+
+            draft_name = gen.generate_with_slides(
+                plan, material_mgr, slide_images,
+                draft_name=meta.get("theme", args.topic),
+                platform=primary_platform,
+            )
+            print(f"  草稿已生成: {draft_name}")
         print()
 
         # 保存报告
+        meta = plan.get("meta", {})
         report_lines = [
             f"# 选题模式执行报告",
             f"",
@@ -554,13 +570,17 @@ def main():
             f"- **选中选题**: {selected.get('title', 'N/A')}",
             f"- **角度**: {selected.get('angle', 'N/A')}",
             f"- **目标客户**: {selected.get('target_customer', 'N/A')}",
-            f"- **幻灯片**: {len(slide_images)} 张",
-            f"- **草稿**: {draft_name}",
-            f"- **平台**: {primary_platform}",
-            f"",
-            f"## 时间线",
-            f"",
         ]
+        if args.hf:
+            report_lines.append(f"- **渲染**: HyperFrames ({mp4_path})")
+        else:
+            report_lines.append(f"- **幻灯片**: {len(slide_images)} 张")
+            report_lines.append(f"- **草稿**: {draft_name}")
+        platforms = meta.get("platforms", ["抖音"])
+        report_lines.append(f"- **平台**: {platforms[0] if platforms else '抖音'}")
+        report_lines.append("")
+        report_lines.append("## 时间线")
+        report_lines.append("")
         for seg in plan.get("timeline", []):
             report_lines.append(
                 f"- [{seg.get('start', 0)}s-{seg.get('end', 0)}s] "

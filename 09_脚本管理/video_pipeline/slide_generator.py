@@ -11,8 +11,8 @@ SLIDES_DIR = os.path.join(os.path.dirname(__file__), "slides")
 TEMPLATE_PATH = os.path.join(SLIDES_DIR, "base.html")
 STYLE_PATH = os.path.join(SLIDES_DIR, "style.css")
 
-SLIDE_WIDTH = 1080
-SLIDE_HEIGHT = 1920
+SLIDE_WIDTH = 1920
+SLIDE_HEIGHT = 1080
 
 
 @dataclass
