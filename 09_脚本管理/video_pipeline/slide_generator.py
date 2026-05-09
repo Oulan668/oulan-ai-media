@@ -25,10 +25,18 @@ class SlideImage:
 
 
 def _render_slide_html(seg):
-    """将一个 timeline 段落转为 HTML 片段。"""
+    """将一个 timeline 段落转为 HTML 片段。
+
+    优先使用 slide_content（结构化内容），回退到 dialogue（纯文本）。
+    """
     style = seg.get("subtitle_style", "body")
+    slide_content = seg.get("slide_content")
+
+    if slide_content:
+        return _render_rich_slide(style, slide_content), style
+
+    # ---- 回退：旧版纯 dialogue 渲染 ----
     dialogue = seg.get("dialogue", "")
-    # 提取数字（用于 hook/data 样式的大数字）
     numbers = re.findall(r'\d+\.?\d*', dialogue)
 
     if style == "hook":
@@ -51,7 +59,6 @@ def _render_slide_html(seg):
         )
 
     else:  # body — 要点列表
-        # 尝试按句号/分号/换行拆分要点
         parts = re.split(r'[。；;\n]', dialogue)
         parts = [p.strip() for p in parts if p.strip()]
         icons = ["▸", "▸", "▸"]
@@ -62,6 +69,103 @@ def _render_slide_html(seg):
         content = f'<div class="title"></div><ul class="points">{items}</ul>'
 
     return content, style
+
+
+def _render_rich_slide(style, sc):
+    """根据 slide_content 结构渲染精美 HTML 片段。"""
+    if style == "hook":
+        return _render_rich_hook(sc)
+    elif style == "data":
+        return _render_rich_data(sc)
+    elif style == "cta":
+        return _render_rich_cta(sc)
+    else:
+        return _render_rich_body(sc)
+
+
+def _render_rich_hook(sc):
+    """hook 精美版：大数字 + 标题 + 副标题"""
+    parts = []
+    num = sc.get("highlight_number", "")
+    unit = sc.get("highlight_unit", "")
+    if num:
+        num_html = f'<div class="big-number">{num}</div>'
+        unit_html = f'<div class="data-unit">{unit}</div>' if unit else ""
+        parts.append(f'{num_html}{unit_html}')
+    title = sc.get("title", "")
+    if title:
+        parts.append(f'<div class="hook-title">{title}</div>')
+    subtitle = sc.get("subtitle", "")
+    if subtitle:
+        parts.append(f'<div class="subtitle-line">{subtitle}</div>')
+    return "".join(parts)
+
+
+def _render_rich_body(sc):
+    """body 精美版：标题 + 成分卡片列表"""
+    parts = []
+    title = sc.get("title", "")
+    if title:
+        parts.append(f'<div class="body-title">{title}</div>')
+    subtitle = sc.get("subtitle", "")
+    if subtitle:
+        parts.append(f'<div class="body-subtitle">{subtitle}</div>')
+    for pt in sc.get("points", []):
+        icon = pt.get("icon", "▸")
+        label = pt.get("label", "")
+        value = pt.get("value", "")
+        label_html = f'<div class="card-label">{label}</div>' if label else ""
+        parts.append(
+            f'<div class="ingredient-card">'
+            f'<div class="icon-circle">{icon}</div>'
+            f'<div>{label_html}<div class="card-value">{value}</div></div>'
+            f'</div>'
+        )
+    return "".join(parts)
+
+
+def _render_rich_data(sc):
+    """data 精美版：大数字 + 对比表"""
+    parts = []
+    title = sc.get("title", "")
+    if title:
+        parts.append(f'<div class="data-title">{title}</div>')
+    num = sc.get("number", "")
+    unit = sc.get("unit", "")
+    if num:
+        parts.append(f'<div class="data-value">{num}</div>')
+    if unit:
+        parts.append(f'<div class="data-unit">{unit}</div>')
+    desc = sc.get("desc", "")
+    if desc:
+        parts.append(f'<div class="data-desc-rich">{desc}</div>')
+    comparison = sc.get("comparison", [])
+    if comparison:
+        rows = ""
+        for i, row in enumerate(comparison):
+            cls = "comparison-row highlight" if i == 0 else "comparison-row"
+            rows += (
+                f'<div class="{cls}">'
+                f'<span class="comp-label">{row.get("label", "")}</span>'
+                f'<span class="comp-value">{row.get("value", "")}</span>'
+                f'</div>'
+            )
+        parts.append(f'<div class="comparison-table">{rows}</div>')
+    return "".join(parts)
+
+
+def _render_rich_cta(sc):
+    """cta 精美版：标题 + 场景描述 + 按钮"""
+    parts = []
+    title = sc.get("title", "")
+    if title:
+        parts.append(f'<div class="cta-title">{title}</div>')
+    scene = sc.get("scene_desc", "")
+    if scene:
+        parts.append(f'<div class="scene-desc">{scene}</div>')
+    button = sc.get("button_text", "私信我 →")
+    parts.append(f'<div class="cta-button">{button}</div>')
+    return "".join(parts)
 
 
 def _build_full_html(content, style):

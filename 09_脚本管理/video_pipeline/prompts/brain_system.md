@@ -66,7 +66,8 @@
       "subtitle_style": "hook|body|data|cta",
       "broll_hint": "B-roll描述或null",
       "fx": [{"type": "text_pop|keyword_highlight", "target": "高亮文字", "timing": 2.5}],
-      "sfx": [{"type": "ding|whoosh|pop", "timing": 2.8}]
+      "sfx": [{"type": "ding|whoosh|pop", "timing": 2.8}],
+      "slide_content": { }
     }
   ],
   "transitions": [
@@ -87,6 +88,68 @@
   }
 }
 ```
+
+## PPT 幻灯片内容（slide_content）
+
+每个 timeline 段落**必须**包含 `slide_content` 字段，用于生成精美 PPT 幻灯片。根据 `subtitle_style` 不同，slide_content 结构不同：
+
+### hook 段 — 冲击力开场
+```json
+"slide_content": {
+  "title": "主标题（简短有力）",
+  "subtitle": "副标题（解释标题）",
+  "highlight_number": "3",
+  "highlight_unit": "块钱"
+}
+```
+渲染效果：大号渐变数字 + 副标题。数字从 dialogue 中的关键数据提取。
+
+### body 段 — 成分/要点科普
+```json
+"slide_content": {
+  "title": "页面标题",
+  "subtitle": "简短说明",
+  "points": [
+    {"icon": "🧪", "label": "有效浓度", "value": "2%-5%"},
+    {"icon": "✨", "label": "核心功效", "value": "抑制黑色素转运"},
+    {"icon": "⚠️", "label": "注意事项", "value": "浓度>5%可能刺激"}
+  ]
+}
+```
+渲染效果：标题 + 成分卡片列表（每行：emoji 图标 + 标签 + 具体值）。每页 2-5 个要点。
+
+### data 段 — 数据对比
+```json
+"slide_content": {
+  "title": "数据标题",
+  "number": "3000",
+  "unit": "个配方",
+  "desc": "8年积累的核心数据",
+  "comparison": [
+    {"label": "我们", "value": "3000个"},
+    {"label": "行业平均", "value": "200个"}
+  ]
+}
+```
+渲染效果：大号绿色数字 + 单位 + 对比条/对比表。comparison 可选，有则展示对比。
+
+### cta 段 — 行动号召
+```json
+"slide_content": {
+  "title": "CTA 标题",
+  "subtitle": "引导语",
+  "button_text": "评论区扣「报价」",
+  "scene_desc": "我把最新代工报价单私信发你"
+}
+```
+渲染效果：标题 + 场景描述 + 渐变按钮。
+
+### 重要规则
+- slide_content 的内容**不应**和 dialogue 完全相同。dialogue 是口播台词（口语化），slide_content 是 PPT 展示内容（精炼、结构化、有数据支撑）
+- points 里的 value 必须是具体数据，不能含糊（"有效"→"2%-5%"）
+- 成分类话题：每个 body 段聚焦一个成分，给出浓度/功效/注意点
+- 数据类话题：给出具体数字 + 对比参照
+- 话题是化妆品代工相关的，slide_content 应体现专业知识（成分名、配方比例、工艺参数等）
 
 ## 特效规则
 
