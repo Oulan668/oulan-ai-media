@@ -67,9 +67,12 @@ transition:
 output_dir: "l:/欧兰AI新媒体/09_脚本管理/video_pipeline/output"
 
 # AI Brain 配置
+# provider: anthropic | openai（DeepSeek/通义千问/智谱等兼容格式）
 ai_brain:
-  model: claude-sonnet-4-6
-  api_key_env: ANTHROPIC_API_KEY
+  provider: openai
+  model: deepseek-chat
+  base_url: https://api.deepseek.com
+  api_key_env: DEEPSEEK_API_KEY
   max_tokens: 4096
   temperature: 0.3
 

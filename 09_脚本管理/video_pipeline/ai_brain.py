@@ -134,23 +134,57 @@ def parse_and_validate(raw_json):
     return data
 
 
+def _call_ai(provider, api_key, base_url, model, system_prompt, user_message,
+             max_tokens, temperature):
+    """统一 AI 调用接口，支持 anthropic 和 openai 兼容格式（DeepSeek 等）。"""
+    if provider == "anthropic":
+        import anthropic
+        client = anthropic.Anthropic(api_key=api_key)
+        response = client.messages.create(
+            model=model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            system=system_prompt,
+            messages=[{"role": "user", "content": user_message}],
+        )
+        return response.content[0].text.strip()
+    else:
+        # OpenAI 兼容（DeepSeek / 通义千问 / 智谱 等）
+        from openai import OpenAI
+        client = OpenAI(api_key=api_key, base_url=base_url)
+        response = client.chat.completions.create(
+            model=model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_message},
+            ],
+        )
+        return response.choices[0].message.content.strip()
+
+
 def generate_editing_plan(user_input, config_path=None, transcript=None):
-    """主入口：用户需求 → 调用 Claude → 返回剪辑方案 JSON
+    """主入口：用户需求 → 调用 AI → 返回剪辑方案 JSON
+
+    支持 provider:
+        anthropic  — Claude (Anthropic API)
+        openai     — OpenAI 兼容格式 (DeepSeek / 通义千问 / 智谱 等)
 
     参数:
         user_input: 用户需求文字
         config_path: 配置文件路径
         transcript: 可选，转录结果 TranscriptResult
     """
-    import anthropic
-
     if config_path is None:
         config_path = os.path.join(os.path.dirname(__file__), "config.yaml")
     with open(config_path, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
 
     ai_config = config.get("ai_brain", {})
+    provider = ai_config.get("provider", "anthropic")
     model = ai_config.get("model", "claude-sonnet-4-6")
+    base_url = ai_config.get("base_url", "")
     max_tokens = ai_config.get("max_tokens", 4096)
     temperature = ai_config.get("temperature", 0.3)
 
@@ -194,16 +228,16 @@ BGM素材：{json.dumps(material_index['bgm'], ensure_ascii=False)}
 
 请根据以上需求和素材库，输出剪辑方案JSON。"""
 
-    client = anthropic.Anthropic(api_key=api_key)
-    response = client.messages.create(
+    raw_text = _call_ai(
+        provider=provider,
+        api_key=api_key,
+        base_url=base_url,
         model=model,
+        system_prompt=system_prompt,
+        user_message=user_message,
         max_tokens=max_tokens,
         temperature=temperature,
-        system=system_prompt,
-        messages=[{"role": "user", "content": user_message}],
     )
-
-    raw_text = response.content[0].text.strip()
 
     # 去掉可能的 markdown 代码块包裹
     if raw_text.startswith("```"):
