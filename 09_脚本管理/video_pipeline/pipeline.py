@@ -2,16 +2,18 @@
 """
 pipeline.py — 全链路自动剪辑编排器
 
-支持三种输入模式：
+支持四种输入模式：
   --require: 自然语言需求 → AI Brain → editing_plan → 生成草稿
   --plan:    从 JSON 文件读取 editing_plan → 生成草稿
   --project: 旧版项目目录 → script_parser → 转换为 editing_plan → 生成草稿
+  --topic:   热点选题 → AI Brain → PPT 幻灯片 → 画中画草稿
 
 用法:
     python pipeline.py --require "冻干粉成本拆解口播，面向品牌方"
     python pipeline.py --plan output/editing_plan_20260508_120000.json
     python pipeline.py --project "03_创作区/视频/2026-05-04_oral_冻干粉成本拆解"
     python pipeline.py --plan plan.json --dry-run
+    python pipeline.py --topic "冻干粉"
 """
 
 import argparse
@@ -359,6 +361,8 @@ def main():
                              help="旧版项目目录，通过 script_parser 解析")
     mode_group.add_argument("--transcribe-only", type=str, metavar="视频文件",
                              help="仅转录视频，输出时间轴文字（不生成草稿）")
+    mode_group.add_argument("--topic", type=str, metavar="关键词",
+                             help="热点选题模式：爬虫选题 → AI 口播稿 → PPT 幻灯片 → 画中画草稿")
 
     parser.add_argument("--platforms", default=None,
                          help="目标平台，逗号分隔（覆盖方案中的平台设置）")
@@ -450,6 +454,124 @@ def main():
                 "full_text": result.full_text,
             }, f, ensure_ascii=False, indent=2)
         print(f"\n转录结果已保存: {out_path}")
+        return
+
+    elif args.topic:
+        print(f"[模式] 热点选题 — 关键词: {args.topic}")
+        print()
+
+        # Step 1: 热点选题
+        print("[Step 1/4] 热点爬取 + AI 选题...")
+        from topic_scout import load_crawl_data, load_customer_profiles, generate_topics
+
+        crawl_data = load_crawl_data()
+        print(f"  爬虫数据: {crawl_data['total']} 条")
+
+        profiles = load_customer_profiles()
+        print(f"  客户画像: {len(profiles)} 字符")
+
+        topics = generate_topics(crawl_data, profiles, config_path)
+        print(f"  生成选题: {len(topics.get('topics', []))} 个")
+
+        # 选择第一个选题（或按关键词匹配最佳选题）
+        selected = None
+        for t in topics.get("topics", []):
+            if args.topic.lower() in t.get("title", "").lower():
+                selected = t
+                break
+        if not selected:
+            selected = topics.get("topics", [{}])[0] if topics.get("topics") else {}
+
+        print(f"  选中选题: {selected.get('title', 'N/A')}")
+        print()
+
+        # Step 2: AI Brain 生成 editing_plan
+        print("[Step 2/4] AI 生成口播稿 + 剪辑方案...")
+        from ai_brain import generate_editing_plan
+
+        topic_prompt = (
+            f"选题: {selected.get('title', args.topic)}\n"
+            f"角度: {selected.get('angle', '')}\n"
+            f"目标客户: {selected.get('target_customer', '')}\n"
+            f"痛点: {selected.get('pain_point', '')}\n"
+            f"大纲: {', '.join(selected.get('outline', []))}"
+        )
+        plan = generate_editing_plan(topic_prompt, config_path)
+
+        # 保存方案
+        output_dir = os.path.join(os.path.dirname(__file__), "output")
+        os.makedirs(output_dir, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        plan_path = os.path.join(output_dir, f"editing_plan_{ts}.json")
+        with open(plan_path, "w", encoding="utf-8") as f:
+            json.dump(plan, f, ensure_ascii=False, indent=2)
+        print(f"  方案已保存: {plan_path}")
+        print()
+
+        # Step 3: 生成 PPT 幻灯片
+        print("[Step 3/4] 生成 PPT 幻灯片...")
+        from slide_generator import render_slides
+
+        slides_dir = os.path.join(output_dir, "slides", ts)
+        slide_images = render_slides(plan, output_dir=slides_dir)
+        print(f"  幻灯片已生成: {len(slide_images)} 张")
+        print()
+
+        # Step 4: 生成画中画剪映草稿
+        print("[Step 4/4] 生成画中画剪映草稿...")
+        from draft_generator import DraftGenerator
+
+        config = load_config(config_path)
+        try:
+            material_root = get_material_root(config)
+        except FileNotFoundError:
+            material_root = ""
+        material_mgr = MaterialManager(material_root)
+        material_mgr.scan()
+
+        gen = DraftGenerator(config_path)
+        meta = plan.get("meta", {})
+        platforms = meta.get("platforms", ["抖音"])
+        primary_platform = platforms[0] if platforms else "抖音"
+
+        draft_name = gen.generate_with_slides(
+            plan, material_mgr, slide_images,
+            draft_name=meta.get("theme", args.topic),
+            platform=primary_platform,
+        )
+        print(f"  草稿已生成: {draft_name}")
+        print()
+
+        # 保存报告
+        report_lines = [
+            f"# 选题模式执行报告",
+            f"",
+            f"- **关键词**: {args.topic}",
+            f"- **选中选题**: {selected.get('title', 'N/A')}",
+            f"- **角度**: {selected.get('angle', 'N/A')}",
+            f"- **目标客户**: {selected.get('target_customer', 'N/A')}",
+            f"- **幻灯片**: {len(slide_images)} 张",
+            f"- **草稿**: {draft_name}",
+            f"- **平台**: {primary_platform}",
+            f"",
+            f"## 时间线",
+            f"",
+        ]
+        for seg in plan.get("timeline", []):
+            report_lines.append(
+                f"- [{seg.get('start', 0)}s-{seg.get('end', 0)}s] "
+                f"({seg.get('subtitle_style', '')}) {seg.get('dialogue', '')[:40]}"
+            )
+
+        report_path = os.path.join(output_dir, f"report_topic_{ts}.md")
+        with open(report_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(report_lines))
+        print(f"  报告已保存: {report_path}")
+
+        print()
+        print("=" * 60)
+        print("  选题模式完成！")
+        print("=" * 60)
         return
 
     # ---- dry-run ----

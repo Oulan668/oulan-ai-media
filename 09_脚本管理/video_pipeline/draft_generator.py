@@ -9,7 +9,7 @@ import yaml
 from pyJianYingDraft import (
     DraftFolder, Timerange, SEC, tim,
     VideoSegment, AudioSegment, TextSegment,
-    TrackType, FontType,
+    TrackType, FontType, ClipSettings, MaskType, KeyframeProperty,
     TextStyle, TextBorder, TextBackground,
 )
 from pyJianYingDraft.metadata import TextIntro
@@ -367,6 +367,226 @@ class DraftGenerator:
         # 8. 保存
         script.save()
         print(f"[DraftGenerator] 草稿已生成: {draft_name}")
+        return draft_name
+
+    # ---- PIP 幻灯片模式常量 ----
+    PIP_START_SECONDS = 10        # 前 N 秒全屏口播，之后切换 PIP
+    PIP_TRANSITION_SECONDS = 1    # 缩放过渡时长（秒）
+    PIP_SCALE = 0.25              # PIP 缩放比例
+    PIP_X = -0.65                 # PIP 水平位置（负=左，单位=半画布宽）
+    PIP_Y = -0.65                 # PIP 垂直位置（负=下，单位=半画布高）
+    PIP_MASK_SIZE = 0.9           # 圆形蒙版大小（占素材高度比例）
+    PIP_MASK_FEATHER = 5.0        # 蒙版羽化
+
+    def generate_with_slides(self, plan, material_mgr, slide_images, draft_name=None, platform=None):
+        """
+        从 editing_plan + 幻灯片截图生成剪映草稿（画中画模式）。
+
+        视频结构：
+          前 10 秒：人物全屏口播
+          10 秒后：人物缩小到左下角圆形 PIP，主屏展示 PPT 幻灯片
+
+        参数:
+            plan: editing_plan 字典
+            material_mgr: MaterialManager 实例（已 scan）
+            slide_images: list[SlideImage]（来自 slide_generator.render_slides）
+            draft_name: 草稿名称
+            platform: 平台名称
+
+        返回:
+            str: 草稿名称
+        """
+        meta = plan.get("meta", {})
+
+        # 1. 确定名称和平台
+        if draft_name is None:
+            draft_name = meta.get("theme", "untitled")
+        if platform is None:
+            platforms = meta.get("platforms", ["抖音"])
+            platform = platforms[0] if platforms else "抖音"
+        draft_name = "".join(c for c in draft_name if c not in r'\/:*?"<>|')
+
+        # 2. 确定尺寸
+        width, height = self.PLATFORM_SIZES.get(platform, self.default_vertical)
+
+        # 3. 创建草稿
+        folder = DraftFolder(self.draft_dir)
+        script = folder.create_draft(
+            draft_name, width=width, height=height, fps=self.fps, allow_replace=True
+        )
+
+        # 4. 添加轨道（slides 在底层，main_video 在上层）
+        script.add_track(TrackType.video, "slides_video")
+        script.add_track(TrackType.video, "main_video", relative_index=1)
+        script.add_track(TrackType.video, "broll_video", relative_index=2)
+        script.add_track(TrackType.text, "subtitle")
+        script.add_track(TrackType.audio, "bgm")
+        script.add_track(TrackType.audio, "sfx")
+
+        # 5. 添加幻灯片背景（每张图片对应一段时长）
+        timeline = plan.get("timeline", [])
+        for slide in slide_images:
+            if not os.path.isfile(slide.path):
+                print(f"[DraftGenerator] 幻灯片文件不存在，跳过: {slide.path}")
+                continue
+            seg = self._find_segment_by_shot(timeline, slide.index)
+            if seg:
+                slide_tr = Timerange(start=int(seg["start"] * SEC),
+                                     duration=int((seg["end"] - seg["start"]) * SEC))
+            else:
+                slide_tr = Timerange(start=int(slide.index * SEC),
+                                     duration=int(slide.duration * SEC))
+            try:
+                slide_seg = VideoSegment(slide.path, target_timerange=slide_tr)
+                script.add_segment(slide_seg, "slides_video")
+            except (ValueError, FileNotFoundError) as e:
+                print(f"[DraftGenerator] 幻灯片加载失败，跳过: {slide.path} ({e})")
+
+        # 6. 口播素材
+        oral_files = material_mgr.find_oral_material(meta.get("theme", ""))
+        if not oral_files:
+            oral_files = material_mgr.find_oral_material("")
+        oral_path = oral_files[0] if oral_files else None
+
+        if not oral_path:
+            print(f"[DraftGenerator] ⚠ 未找到口播素材，草稿将只含幻灯片。"
+                  f"请将口播视频放入素材库的「口播」目录。")
+
+        total_duration = max(seg["end"] for seg in timeline) if timeline else 60
+
+        if oral_path:
+            # 段 1：全屏口播（0 → PIP_START_SECONDS）
+            if total_duration > self.PIP_START_SECONDS:
+                fs_dur = self.PIP_START_SECONDS
+                fs_tr = Timerange(start=0, duration=int(fs_dur * SEC))
+                fs_src = Timerange(start=0, duration=int(fs_dur * SEC))
+                try:
+                    fs_seg = VideoSegment(oral_path, target_timerange=fs_tr, source_timerange=fs_src)
+                    script.add_segment(fs_seg, "main_video")
+                except (ValueError, FileNotFoundError) as e:
+                    print(f"[DraftGenerator] 口播全屏段加载失败: {e}")
+
+                # 段 2：PIP 段（PIP_START_SECONDS → 结束）+ 圆形蒙版 + 关键帧动画
+                pip_dur = total_duration - self.PIP_START_SECONDS
+                pip_tr = Timerange(start=int(self.PIP_START_SECONDS * SEC),
+                                   duration=int(pip_dur * SEC))
+                pip_src = Timerange(start=int(self.PIP_START_SECONDS * SEC),
+                                    duration=int(pip_dur * SEC))
+
+                # 最终 PIP 状态的 ClipSettings
+                pip_clip = ClipSettings(
+                    scale_x=self.PIP_SCALE,
+                    scale_y=self.PIP_SCALE,
+                    transform_x=self.PIP_X,
+                    transform_y=self.PIP_Y,
+                )
+
+                try:
+                    pip_seg = VideoSegment(oral_path, target_timerange=pip_tr,
+                                           source_timerange=pip_src,
+                                           clip_settings=pip_clip)
+                    pip_seg.add_mask(MaskType.圆形, size=self.PIP_MASK_SIZE,
+                                     feather=self.PIP_MASK_FEATHER)
+
+                    # 关键帧：从全屏缩放到 PIP
+                    trans_us = int(self.PIP_TRANSITION_SECONDS * SEC)
+                    # 起始关键帧（0 = PIP 段开始时）：全屏状态
+                    pip_seg.add_keyframe(KeyframeProperty.scale_x, 0, 1.0)
+                    pip_seg.add_keyframe(KeyframeProperty.scale_y, 0, 1.0)
+                    pip_seg.add_keyframe(KeyframeProperty.position_x, 0, 0.0)
+                    pip_seg.add_keyframe(KeyframeProperty.position_y, 0, 0.0)
+                    # 结束关键帧（过渡完成后）：PIP 状态
+                    pip_seg.add_keyframe(KeyframeProperty.scale_x, trans_us, self.PIP_SCALE)
+                    pip_seg.add_keyframe(KeyframeProperty.scale_y, trans_us, self.PIP_SCALE)
+                    pip_seg.add_keyframe(KeyframeProperty.position_x, trans_us, self.PIP_X)
+                    pip_seg.add_keyframe(KeyframeProperty.position_y, trans_us, self.PIP_Y)
+
+                    script.add_segment(pip_seg, "main_video")
+                except (ValueError, FileNotFoundError) as e:
+                    print(f"[DraftGenerator] 口播 PIP 段加载失败: {e}")
+            else:
+                # 视频太短，不需要 PIP，全程全屏
+                fs_tr = Timerange(start=0, duration=int(total_duration * SEC))
+                fs_src = Timerange(start=0, duration=int(total_duration * SEC))
+                try:
+                    fs_seg = VideoSegment(oral_path, target_timerange=fs_tr, source_timerange=fs_src)
+                    script.add_segment(fs_seg, "main_video")
+                except (ValueError, FileNotFoundError) as e:
+                    print(f"[DraftGenerator] 口播素材加载失败: {e}")
+
+        # 7. 字幕
+        plan_transitions = {tr["after_segment"]: tr for tr in plan.get("transitions", [])}
+        a_roll_segs = []
+        for seg in timeline:
+            if seg.get("type") not in ("a_roll", "roll"):
+                continue
+
+            start_s = seg["start"]
+            end_s = seg["end"]
+            duration_s = end_s - start_s
+            if duration_s <= 0:
+                continue
+
+            tr = Timerange(start=int(start_s * SEC), duration=int(duration_s * SEC))
+
+            dialogue = seg.get("dialogue", "")
+            if dialogue:
+                if len(dialogue) > self.MAX_SUBTITLE_CHARS and "\n" not in dialogue:
+                    mid = len(dialogue) // 2
+                    dialogue = dialogue[:mid] + "\n" + dialogue[mid:]
+
+                style_name = seg.get("subtitle_style", "body")
+                text_seg = self._make_text_segment(dialogue, tr, style_name)
+                if text_seg:
+                    self._apply_fx(text_seg, seg.get("fx", []))
+                    script.add_segment(text_seg, "subtitle")
+
+            # inline broll
+            broll_hint = seg.get("broll_hint")
+            if broll_hint:
+                broll_files = material_mgr.find_broll(broll_hint)
+                if broll_files:
+                    b_dur_s = min(duration_s, self.BROLL_MAX_DURATION)
+                    b_tr = Timerange(start=int(start_s * SEC), duration=int(b_dur_s * SEC))
+                    try:
+                        broll_seg = VideoSegment(broll_files[0], target_timerange=b_tr)
+                        broll_seg.add_background_filling("blur", blur=self.BROLL_BLUR)
+                        script.add_segment(broll_seg, "broll_video")
+                    except (ValueError, FileNotFoundError) as e:
+                        print(f"[DraftGenerator] B-roll 加载失败，跳过: {broll_hint} ({e})")
+
+            # sfx
+            for sfx_inst in seg.get("sfx", []):
+                sfx_type = sfx_inst.get("type", "")
+                sfx_timing = sfx_inst.get("timing", start_s)
+                if not sfx_type:
+                    continue
+                sfx_files = material_mgr.find_sfx(sfx_type)
+                if sfx_files:
+                    sfx_dur = 1
+                    sfx_tr = Timerange(start=int(sfx_timing * SEC), duration=int(sfx_dur * SEC))
+                    try:
+                        sfx_seg = AudioSegment(sfx_files[0], target_timerange=sfx_tr, volume=0.8)
+                        script.add_segment(sfx_seg, "sfx")
+                    except (ValueError, FileNotFoundError) as e:
+                        print(f"[DraftGenerator] 音效加载失败，跳过: {sfx_type} ({e})")
+
+        # 8. BGM
+        audio_plan = plan.get("audio", {})
+        bgm_style = audio_plan.get("bgm_style", "轻节奏")
+        bgm_volume = audio_plan.get("bgm_volume", 0.25)
+        bgm_file = self._find_bgm_file_by_style(bgm_style, material_mgr)
+        if bgm_file:
+            try:
+                bgm_tr = Timerange(start=0, duration=int((total_duration + self.BGM_TAIL_SECONDS) * SEC))
+                bgm_seg = AudioSegment(bgm_file, target_timerange=bgm_tr, volume=bgm_volume)
+                script.add_segment(bgm_seg, "bgm")
+            except (ValueError, FileNotFoundError) as e:
+                print(f"[DraftGenerator] BGM 加载失败，跳过: {bgm_file} ({e})")
+
+        # 9. 保存
+        script.save()
+        print(f"[DraftGenerator] PIP 幻灯片草稿已生成: {draft_name}")
         return draft_name
 
     # ---- 内部方法 ----

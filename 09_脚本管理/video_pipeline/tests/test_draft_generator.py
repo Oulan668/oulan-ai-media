@@ -318,3 +318,94 @@ def test_generate_from_plan_with_fx():
     draft_name = gen.generate_from_plan(PLAN_WITH_FX, material_mgr, platform="抖音")
     assert draft_name is not None
     assert isinstance(draft_name, str)
+
+
+# ---- generate_with_slides 测试 ----
+
+from slide_generator import SlideImage
+
+PLAN_FOR_SLIDES = {
+    "meta": {
+        "theme": "测试PIP幻灯片",
+        "video_type": "oral",
+        "duration_target": 20,
+        "platforms": ["抖音"],
+        "hook_strategy": "价格反差"
+    },
+    "timeline": [
+        {"index": 1, "start": 0, "end": 5, "type": "a_roll",
+         "shot": "中景", "dialogue": "冻干粉只要3块钱", "subtitle_style": "hook"},
+        {"index": 2, "start": 5, "end": 10, "type": "a_roll",
+         "shot": "近景", "dialogue": "原料工艺品控三拆", "subtitle_style": "body"},
+        {"index": 3, "start": 10, "end": 15, "type": "a_roll",
+         "shot": "近景", "dialogue": "成本差了30倍", "subtitle_style": "data"},
+        {"index": 4, "start": 15, "end": 20, "type": "a_roll",
+         "shot": "中景", "dialogue": "想了解的私信我", "subtitle_style": "cta"},
+    ],
+    "audio": {"bgm_style": "轻节奏", "bgm_volume": 0.25},
+    "publish": {"title": "测试PIP", "description": "", "tags": []}
+}
+
+MOCK_SLIDES = [
+    SlideImage(path="/nonexistent/slide_01.png", index=1, style="hook", duration=5),
+    SlideImage(path="/nonexistent/slide_02.png", index=2, style="body", duration=5),
+    SlideImage(path="/nonexistent/slide_03.png", index=3, style="data", duration=5),
+    SlideImage(path="/nonexistent/slide_04.png", index=4, style="cta", duration=5),
+]
+
+
+def test_generate_with_slides_basic():
+    """generate_with_slides 应返回草稿名（幻灯片文件不存在时跳过不崩溃）"""
+    gen = DraftGenerator(CONFIG_PATH)
+    material_mgr = MaterialManager(gen.material_root)
+    material_mgr.scan()
+
+    draft_name = gen.generate_with_slides(
+        PLAN_FOR_SLIDES, material_mgr, MOCK_SLIDES, platform="抖音"
+    )
+    assert draft_name is not None
+    assert isinstance(draft_name, str)
+    assert "测试PIP幻灯片" in draft_name
+
+
+def test_generate_with_slides_empty_slides():
+    """空幻灯片列表应正常生成（只出口播+字幕）"""
+    gen = DraftGenerator(CONFIG_PATH)
+    material_mgr = MaterialManager(gen.material_root)
+    material_mgr.scan()
+
+    draft_name = gen.generate_with_slides(
+        PLAN_FOR_SLIDES, material_mgr, [], platform="抖音"
+    )
+    assert draft_name is not None
+
+
+def test_generate_with_slides_no_oral():
+    """无口播素材时应正常生成（只出幻灯片+字幕）"""
+    gen = DraftGenerator(CONFIG_PATH)
+    empty_mgr = MaterialManager("/nonexistent/material_root")
+    empty_mgr.scan()
+
+    draft_name = gen.generate_with_slides(
+        PLAN_FOR_SLIDES, empty_mgr, MOCK_SLIDES, platform="抖音"
+    )
+    assert draft_name is not None
+
+
+def test_generate_with_slides_short_video():
+    """短视频（<10秒）不应触发 PIP，全程全屏"""
+    short_plan = {
+        "meta": {"theme": "短视频测试", "video_type": "oral", "duration_target": 8, "platforms": ["抖音"]},
+        "timeline": [
+            {"index": 1, "start": 0, "end": 4, "type": "a_roll", "dialogue": "第一段", "subtitle_style": "hook"},
+            {"index": 2, "start": 4, "end": 8, "type": "a_roll", "dialogue": "第二段", "subtitle_style": "body"},
+        ],
+        "audio": {"bgm_style": "轻节奏"},
+        "publish": {"title": "短", "description": "", "tags": []}
+    }
+    gen = DraftGenerator(CONFIG_PATH)
+    material_mgr = MaterialManager(gen.material_root)
+    material_mgr.scan()
+
+    draft_name = gen.generate_with_slides(short_plan, material_mgr, [], platform="抖音")
+    assert draft_name is not None
