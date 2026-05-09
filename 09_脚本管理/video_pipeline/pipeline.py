@@ -53,24 +53,26 @@ def run_from_plan(plan, config_path):
 
     gen = DraftGenerator(config_path)
 
-    # 为每个平台生成草稿
+    # 生成草稿（一个项目，使用第一个平台的尺寸）
     meta = plan.get("meta", {})
     platforms = meta.get("platforms", ["抖音"])
+    primary_platform = platforms[0] if platforms else "抖音"
+    draft_name = meta.get("theme", "untitled")
     drafts = {}
     warnings = []
 
-    for platform in platforms:
-        draft_name = f"{meta.get('theme', 'untitled')}_{platform}"
-        try:
-            result_name = gen.generate_from_plan(plan, material_mgr,
-                                                  draft_name=draft_name,
-                                                  platform=platform)
-            drafts[platform] = result_name
-        except Exception as e:
-            msg = f"{platform} 草稿生成失败: {e}"
-            print(f"[Pipeline] {msg}")
-            warnings.append(msg)
-            drafts[platform] = None
+    try:
+        result_name = gen.generate_from_plan(plan, material_mgr,
+                                              draft_name=draft_name,
+                                              platform=primary_platform)
+        for p in platforms:
+            drafts[p] = result_name
+    except Exception as e:
+        msg = f"草稿生成失败: {e}"
+        print(f"[Pipeline] {msg}")
+        warnings.append(msg)
+        for p in platforms:
+            drafts[p] = None
 
     # 检查 B-roll 匹配
     for seg in plan.get("timeline", []):
