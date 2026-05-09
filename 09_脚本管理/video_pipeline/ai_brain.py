@@ -1,10 +1,19 @@
-"""ai_brain.py — Claude API 决策层
+"""ai_brain.py — AI 决策层
 
-接收用户需求 + 素材库索引，调用 Claude API 输出结构化剪辑方案 JSON。
+接收用户需求 + 素材库索引，调用 AI 输出结构化剪辑方案 JSON。
+支持 Anthropic (Claude) 和 OpenAI 兼容格式 (DeepSeek/通义千问/智谱)。
 """
 import os
 import json
 import yaml
+
+# 自动加载 .env
+try:
+    from dotenv import load_dotenv
+    _env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), ".env")
+    load_dotenv(_env_path)
+except ImportError:
+    pass
 
 
 def build_material_index(material_root):

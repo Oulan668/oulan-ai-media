@@ -437,7 +437,6 @@ def main():
         os.makedirs(output_dir, exist_ok=True)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         out_path = os.path.join(output_dir, f"transcript_{ts}.json")
-        import json
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump({
                 "language": result.language,
