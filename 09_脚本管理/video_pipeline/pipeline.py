@@ -471,16 +471,20 @@ def main():
         print(f"  客户画像: {len(profiles)} 字符")
 
         topics = generate_topics(crawl_data, profiles, config_path)
-        print(f"  生成选题: {len(topics.get('topics', []))} 个")
+        # generate_topics 返回 list[dict]
+        if isinstance(topics, dict):
+            topics = topics.get("topics", [])
+        print(f"  生成选题: {len(topics)} 个")
 
         # 选择第一个选题（或按关键词匹配最佳选题）
         selected = None
-        for t in topics.get("topics", []):
-            if args.topic.lower() in t.get("title", "").lower():
-                selected = t
-                break
+        if args.topic:
+            for t in topics:
+                if args.topic.lower() in t.get("title", "").lower():
+                    selected = t
+                    break
         if not selected:
-            selected = topics.get("topics", [{}])[0] if topics.get("topics") else {}
+            selected = topics[0] if topics else {}
 
         print(f"  选中选题: {selected.get('title', 'N/A')}")
         print()
